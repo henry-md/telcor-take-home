@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Telcor",
-  description: "Chat with persistent message history.",
+  description: "Review case evidence and prepare a cited appeal letter.",
 };
 
 export default function RootLayout({
