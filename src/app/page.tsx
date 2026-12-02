@@ -189,7 +189,7 @@ export default function Home() {
   return (
     <main className="mx-auto flex h-dvh w-full max-w-3xl flex-col px-5 sm:px-8">
       <header className="flex shrink-0 items-center justify-between gap-3 border-b border-zinc-200 py-6">
-        <h1 className="text-lg font-medium tracking-tight">Telcor</h1>
+        <h1 className="text-lg font-medium tracking-tight">Telcor Take-Home</h1>
         <DeleteChatDialog onDelete={deleteConversation} />
       </header>
 
