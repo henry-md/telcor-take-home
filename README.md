@@ -45,6 +45,8 @@ Messages are stored in PostgreSQL. A user message and its complete reply are sav
 
 The browser refreshes shared history every five seconds and when the window regains focus. The latest 50 messages provide model context; older messages remain in the chat history. Other visitors see completed exchanges through this shared history.
 
+**Delete chat** opens a confirmation dialog before permanently clearing the conversation for everyone. Replies that were already streaming when the chat was deleted cannot save themselves back into the cleared history.
+
 ## Streaming and tools
 
 OpenAI Responses API text and refusal deltas are forwarded immediately as newline-delimited JSON over one HTTP response. The browser renders each update as it arrives. There is no typewriter animation or replay of a fully generated answer.

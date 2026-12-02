@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { Prisma } from "@/generated/prisma/client";
 import { ChatRunError, runChat, transcriptParts, transcriptText } from "@/lib/chat-run";
 import type { ChatEvent, Message } from "@/lib/chat-types";
+import { chatVersion, clearChat, saveExchange } from "@/lib/chat-store";
 
 export const dynamic = "force-dynamic";
 
@@ -25,8 +26,21 @@ async function history(): Promise<Message[]> {
 export async function GET() {
   try {
     return Response.json({ messages: await history() }, { headers: { "Cache-Control": "no-store" } });
-  } catch {
+  } catch (error) {
+    console.error("Message history failed", {
+      name: error instanceof Error ? error.name : "UnknownError",
+      code: error && typeof error === "object" && "code" in error ? error.code : undefined,
+    });
     return Response.json({ error: "Couldn't load messages. Please try again." }, { status: 503 });
+  }
+}
+
+export async function DELETE() {
+  try {
+    await clearChat(db);
+    return Response.json({ messages: [] }, { headers: { "Cache-Control": "no-store" } });
+  } catch {
+    return Response.json({ error: "Couldn't delete the chat. Please try again." }, { status: 503 });
   }
 }
 
@@ -78,6 +92,7 @@ export async function POST(request: Request) {
             return;
           }
 
+          const version = await chatVersion(db);
           const recent = await db.message.findMany({ orderBy: { id: "desc" }, take: 50, select });
           const input: ResponseInputItem[] = recent.reverse().flatMap((message): ResponseInputItem[] =>
             message.role === "assistant" && Array.isArray(message.responseItems)
@@ -97,11 +112,13 @@ export async function POST(request: Request) {
           const answer = transcriptText(result);
           const responseItems = JSON.parse(JSON.stringify(result)) as Prisma.InputJsonValue;
           try {
-            await db.$transaction(async (transaction) => {
-              await transaction.$queryRaw`SELECT pg_advisory_xact_lock(1)::text`;
-              await transaction.message.create({ data: { role: "user", content: content.trim(), requestId } });
-              await transaction.message.create({ data: { role: "assistant", content: answer, responseItems } });
+            const saved = await saveExchange(db, version, {
+              content: content.trim(), requestId, answer, responseItems,
             });
+            if (!saved) {
+              emit({ type: "reset" });
+              return;
+            }
           } catch (error) {
             if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) throw error;
           }

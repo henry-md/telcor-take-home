@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
-import { requestMessages } from "../src/lib/chat-api.ts";
+import { deleteChat, requestMessages } from "../src/lib/chat-api.ts";
 
 afterEach(() => mock.restoreAll());
 
@@ -47,4 +47,52 @@ test("preserves aborts so an unmounted request stays cancelled", async () => {
   controller.abort();
   mock.method(globalThis, "fetch", async () => { throw abort; });
   await assert.rejects(requestMessages({ signal: controller.signal }), (error) => error === abort);
+});
+
+test("deletes the shared chat and requires an empty saved history", async () => {
+  const controller = new AbortController();
+  const fetch = mock.method(globalThis, "fetch", async () => Response.json({ messages: [] }));
+  assert.equal(await deleteChat(controller.signal), undefined);
+  assert.deepEqual(fetch.mock.calls[0].arguments, ["/api/messages", {
+    cache: "no-store", method: "DELETE", signal: controller.signal,
+  }]);
+});
+
+test("does not report deletion success for HTTP errors or invalid data", async () => {
+  for (const response of [
+    new Response("<html>Unavailable</html>", { status: 503 }),
+    Response.json({ messages: [] }, { status: 503 }),
+    Response.json(null),
+    Response.json({}),
+    Response.json({ messages: "invalid" }),
+    Response.json({ messages: [{ id: 1, role: "user", content: "Still here", createdAt: "2026-12-02T00:00:00Z" }] }),
+  ]) {
+    mock.method(globalThis, "fetch", async () => response);
+    await assert.rejects(deleteChat(), { message: "Couldn't delete the chat. Please try again." });
+    mock.restoreAll();
+  }
+});
+
+test("preserves useful deletion errors and normalizes network failures", async () => {
+  mock.method(globalThis, "fetch", async () => Response.json({ error: "Chat is busy. Please try again in a moment." }, { status: 503 }));
+  await assert.rejects(deleteChat(), { message: "Chat is busy. Please try again in a moment." });
+  mock.restoreAll();
+  mock.method(globalThis, "fetch", async () => { throw new TypeError("Internal transport failure"); });
+  await assert.rejects(deleteChat(), { message: "Couldn't delete the chat. Please try again." });
+});
+
+test("preserves deletion cancellation before and after reading the response", async () => {
+  const controller = new AbortController();
+  const abort = new DOMException("Cancelled", "AbortError");
+  controller.abort(abort);
+  mock.method(globalThis, "fetch", async () => { throw abort; });
+  await assert.rejects(deleteChat(controller.signal), (error) => error === abort);
+  mock.restoreAll();
+
+  const duringRead = new AbortController();
+  mock.method(globalThis, "fetch", async () => ({
+    ok: true,
+    async json() { duringRead.abort(abort); return { messages: [] }; },
+  }));
+  await assert.rejects(deleteChat(duringRead.signal), (error) => error === abort);
 });

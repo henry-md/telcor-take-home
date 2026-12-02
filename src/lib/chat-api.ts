@@ -8,6 +8,13 @@ const sendError = "Couldn't send your message. Please try again.";
 
 class StreamError extends Error {}
 
+export class ChatResetError extends Error {
+  constructor() {
+    super("The chat was deleted.");
+    this.name = "ChatResetError";
+  }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
@@ -50,6 +57,7 @@ function parseEvent(line: string): ChatEvent {
   if (event.type === "done" && isMessages(event.messages)) {
     return { type: event.type, messages: event.messages };
   }
+  if (event.type === "reset") return { type: "reset" };
   if (event.type === "error") {
     throw new StreamError(typeof event.error === "string" && event.error.trim() ? event.error : sendError);
   }
@@ -76,6 +84,16 @@ export async function requestMessages(options: RequestInit = {}): Promise<Messag
     throw new Error(typeof data?.error === "string" && data.error.trim() ? data.error : fallback);
   }
   return data.messages;
+}
+
+export async function deleteChat(signal?: AbortSignal): Promise<void> {
+  const fallback = "Couldn't delete the chat. Please try again.";
+  const response = await chatResponse({ method: "DELETE", signal }, fallback);
+  const data = await responseData(response);
+  signal?.throwIfAborted();
+  if (!response.ok || !isMessages(data?.messages) || data.messages.length !== 0) {
+    throw new Error(typeof data?.error === "string" && data.error.trim() ? data.error : fallback);
+  }
 }
 
 export async function streamMessage(
@@ -108,6 +126,7 @@ export async function streamMessage(
     if (!line.trim()) return;
     const event = parseEvent(line);
     if (event.type === "done") return event.messages;
+    if (event.type === "reset") throw new ChatResetError();
     if (event.type !== "error") onUpdate(event);
   }
 
@@ -130,6 +149,7 @@ export async function streamMessage(
     }
   } catch (error) {
     if (signal?.aborted) throw error;
+    if (error instanceof ChatResetError) throw error;
     throw new Error(error instanceof StreamError ? error.message : sendError);
   } finally {
     await reader.cancel().catch(() => {});

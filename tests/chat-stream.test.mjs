@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
-import { streamMessage } from "../src/lib/chat-api.ts";
+import { ChatResetError, streamMessage } from "../src/lib/chat-api.ts";
 
 const encoder = new TextEncoder();
 const payload = { content: "Hello", requestId: "stream-test" };
@@ -96,6 +96,21 @@ test("completed-request replay returns saved history without synthesizing deltas
   const updates = [];
   assert.deepEqual(await streamMessage(payload, (event) => updates.push(event)), messages);
   assert.deepEqual(updates, []);
+});
+
+test("reports a deleted chat separately after partial updates and cancels the reader", async () => {
+  let cancelled = false;
+  mock.method(globalThis, "fetch", async () => response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(record({ type: "text_delta", id: "partial:0", delta: "Partial answer" }));
+      controller.enqueue(record({ type: "reset" }));
+    },
+    cancel() { cancelled = true; },
+  })));
+  const updates = [];
+  await assert.rejects(streamMessage(payload, (event) => updates.push(event)), (error) => error instanceof ChatResetError);
+  assert.deepEqual(updates, [{ type: "text_delta", id: "partial:0", delta: "Partial answer" }]);
+  assert.equal(cancelled, true);
 });
 
 test("rejects a truncated response after delivering its real partial text", async () => {

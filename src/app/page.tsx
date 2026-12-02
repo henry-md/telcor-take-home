@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ChatParts } from "@/components/chat-parts";
-import { requestMessages, streamMessage } from "@/lib/chat-api";
+import { DeleteChatDialog } from "@/components/delete-chat-dialog";
+import { ChatResetError, deleteChat, requestMessages, streamMessage } from "@/lib/chat-api";
 import type { ChatPart, ChatUpdate, Message } from "@/lib/chat-types";
 
 type Preview = { user: string; parts: ChatPart[]; incomplete: boolean };
@@ -27,15 +28,21 @@ export default function Home() {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [streamStatus, setStreamStatus] = useState("Thinking…");
   const [refresh, setRefresh] = useState(0);
+  const [isDeleting, setIsDeleting] = useState(false);
   const sending = useRef(false);
+  const deleting = useRef(false);
   const revision = useRef(0);
   const nearBottom = useRef(true);
   const scrollArea = useRef<HTMLDivElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const request = useRef<{ content: string; id: string } | null>(null);
   const activeSend = useRef<AbortController | null>(null);
+  const activeDelete = useRef<AbortController | null>(null);
 
-  useEffect(() => () => activeSend.current?.abort(), []);
+  useEffect(() => () => {
+    activeSend.current?.abort();
+    activeDelete.current?.abort();
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -43,13 +50,13 @@ export default function Home() {
     const controller = new AbortController();
 
     async function loadMessages() {
-      if (fetching || sending.current || document.hidden) return;
+      if (fetching || sending.current || deleting.current || document.hidden) return;
       fetching = true;
       const startedAt = revision.current;
 
       try {
         const history = await requestMessages({ signal: controller.signal });
-        if (active && startedAt === revision.current && !sending.current) {
+        if (active && startedAt === revision.current && !sending.current && !deleting.current) {
           setMessages(history);
           setHistoryError("");
           setLoading(false);
@@ -85,9 +92,43 @@ export default function Home() {
     message.parts?.some((part) => preview.parts.some((draftPart) => draftPart.id === part.id)),
   ) ? null : preview;
 
+  function clearConversation() {
+    revision.current += 1;
+    activeSend.current?.abort();
+    activeSend.current = null;
+    sending.current = false;
+    request.current = null;
+    nearBottom.current = true;
+    setMessages([]);
+    setDraft("");
+    setPreview(null);
+    setPending(null);
+    setSendError("");
+    setHistoryError("");
+    setLoading(false);
+    setStreamStatus("Thinking…");
+  }
+
+  async function deleteConversation() {
+    if (deleting.current) return;
+    const controller = new AbortController();
+    activeDelete.current = controller;
+    deleting.current = true;
+    setIsDeleting(true);
+    revision.current += 1;
+    try {
+      await deleteChat(controller.signal);
+      clearConversation();
+    } finally {
+      activeDelete.current = null;
+      deleting.current = false;
+      if (!controller.signal.aborted) setIsDeleting(false);
+    }
+  }
+
   async function sendMessage() {
     const content = draft.trim();
-    if (!content || sending.current || loading || historyError) return;
+    if (!content || sending.current || deleting.current || loading || historyError) return;
     if (request.current?.content !== content) request.current = { content, id: crypto.randomUUID() };
 
     const controller = new AbortController();
@@ -103,7 +144,7 @@ export default function Home() {
 
     try {
       const history = await streamMessage({ content, requestId: request.current.id }, (update) => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || activeSend.current !== controller) return;
         if (update.type === "status") {
           setStreamStatus(update.message);
         } else {
@@ -113,22 +154,28 @@ export default function Home() {
             : "Responding…");
         }
       }, controller.signal);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || activeSend.current !== controller) return;
       setMessages(history);
       setPreview(null);
       setHistoryError("");
       request.current = null;
     } catch (error) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || activeSend.current !== controller) return;
+      if (error instanceof ChatResetError) {
+        clearConversation();
+        return;
+      }
       setDraft(content);
       setPreview((current) => current?.parts.length ? { ...current, incomplete: true } : null);
       setSendError(error instanceof Error ? error.message : "Couldn't send your message. Please try again.");
     } finally {
-      sending.current = false;
-      activeSend.current = null;
-      if (!controller.signal.aborted) {
-        setPending(null);
-        window.requestAnimationFrame(() => textarea.current?.focus());
+      if (activeSend.current === controller) {
+        sending.current = false;
+        activeSend.current = null;
+        if (!controller.signal.aborted) {
+          setPending(null);
+          window.requestAnimationFrame(() => textarea.current?.focus());
+        }
       }
     }
   }
@@ -141,9 +188,12 @@ export default function Home() {
 
   return (
     <main className="mx-auto flex h-dvh w-full max-w-3xl flex-col px-5 sm:px-8">
-      <header className="flex shrink-0 items-baseline justify-between border-b border-zinc-200 py-6">
+      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-zinc-200 py-6">
         <h1 className="text-lg font-medium tracking-tight">Telcor</h1>
-        <p className="text-sm text-zinc-500">Shared chat</p>
+        <div className="flex items-center gap-2 sm:gap-4">
+          <p className="text-sm text-zinc-500">Shared chat</p>
+          <DeleteChatDialog onDelete={deleteConversation} />
+        </div>
       </header>
 
       <div
@@ -235,7 +285,7 @@ export default function Home() {
             rows={2}
             maxLength={10000}
             value={draft}
-            disabled={pending !== null}
+            disabled={pending !== null || isDeleting}
             placeholder="Write a message…"
             aria-describedby="message-help"
             className="block max-h-48 min-h-16 w-full resize-y bg-transparent text-base leading-6 outline-none placeholder:text-zinc-400 disabled:opacity-60"
@@ -251,7 +301,7 @@ export default function Home() {
             <p id="message-help" className="text-xs text-zinc-500">Enter to send. Shift + Enter for a new line.</p>
             <button
               type="submit"
-              disabled={loading || pending !== null || !draft.trim() || !!historyError}
+              disabled={loading || pending !== null || isDeleting || !draft.trim() || !!historyError}
               className="min-h-10 shrink-0 rounded-md bg-zinc-900 px-4 text-sm font-medium text-white hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 disabled:cursor-not-allowed disabled:opacity-40"
             >
               {pending !== null ? "Sending…" : sendError ? "Retry send" : "Send"}

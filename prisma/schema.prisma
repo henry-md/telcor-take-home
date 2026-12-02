@@ -20,3 +20,8 @@ model Message {
   createdAt     DateTime @default(now())
   responseItems Json?
 }
+
+model ChatState {
+  id      Int @id
+  version Int @default(0)
+}

@@ -25,4 +25,5 @@ export type ChatUpdate =
 
 export type ChatEvent = ChatUpdate
   | { type: "done"; messages: Message[] }
+  | { type: "reset" }
   | { type: "error"; error: string };
