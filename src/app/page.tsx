@@ -31,10 +31,12 @@ export default function Home() {
 
   useEffect(() => {
     let active = true;
+    let fetching = false;
     const controller = new AbortController();
 
     async function loadMessages() {
-      if (sending.current || document.hidden) return;
+      if (fetching || sending.current || document.hidden) return;
+      fetching = true;
       const startedAt = revision.current;
 
       try {
@@ -60,6 +62,8 @@ export default function Home() {
           );
           setLoading(false);
         }
+      } finally {
+        fetching = false;
       }
     }
 

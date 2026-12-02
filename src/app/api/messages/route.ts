@@ -60,10 +60,12 @@ export async function POST(request: Request) {
     if (!answer) throw new Error("Empty response");
 
     // Save each exchange together so a failed request can be retried safely.
-    await db.$transaction([
-      db.message.create({ data: { role: "user", content: content.trim(), requestId } }),
-      db.message.create({ data: { role: "assistant", content: answer } }),
-    ]);
+    await db.$transaction(async (transaction) => {
+      // Keep simultaneous exchanges adjacent in the shared history.
+      await transaction.$queryRaw`SELECT pg_advisory_xact_lock(1)::text`;
+      await transaction.message.create({ data: { role: "user", content: content.trim(), requestId } });
+      await transaction.message.create({ data: { role: "assistant", content: answer } });
+    });
     return await messagesResponse();
   } catch (error) {
     // A retried request may already have been saved by the original request.
