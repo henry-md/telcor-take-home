@@ -1,0 +1,566 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Design decisions for the Appeal Letter Assistant: policy reasoning, citations, immutable sources, manual analysis, and human review.">
+<meta name="color-scheme" content="light">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E">
+<title>System design · Appeal Letter Assistant</title>
+<style>
+:root{font-family:Arial,Helvetica,sans-serif;color:#18181b;background:#fff;font-synthesis:none;--line:#e4e4e7;--muted:#71717a;--soft:#fafafa}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:28px}body{margin:0;font-size:15px;line-height:1.8}a{color:inherit;text-underline-offset:4px}a:hover{color:#52525b}button,select{font:inherit;color:inherit}button{cursor:pointer}button:focus-visible,a:focus-visible,summary:focus-visible,select:focus-visible{outline:2px solid #18181b;outline-offset:4px}::selection{background:#e4e4e7}.skip{position:fixed;top:-80px;left:20px;background:#fff;padding:10px;z-index:20}.skip:focus{top:10px}
+.layout{max-width:1260px;margin:auto;display:grid;grid-template-columns:210px minmax(0,1fr);gap:64px;padding:0 44px}.sidebar{position:sticky;top:0;height:100vh;padding:36px 0;align-self:start;font-size:13px;line-height:1.6}.sidebar .name{font-size:14px;color:#18181b;margin:0 0 4px}.sidebar .subtitle{color:var(--muted);margin:0 0 30px}.sidebar ol{list-style:none;padding:0;margin:0}.sidebar li{margin:0 0 12px}.sidebar a{display:flex;gap:12px;text-decoration:none;color:var(--muted)}.sidebar a[aria-current="location"]{color:#18181b}.nav-number{font-variant-numeric:tabular-nums;color:#a1a1aa;min-width:18px}.sidebar a[aria-current] .nav-number{color:#18181b}.mobile-contents{display:none}.main{min-width:0;max-width:810px}.masthead{padding:36px 0 50px;border-bottom:1px solid var(--line)}.eyebrow{font-size:12px;color:var(--muted);margin:0 0 18px;letter-spacing:.025em}h1{font-weight:500;font-size:36px;line-height:1.2;letter-spacing:-1.1px;margin:0 0 18px}.lead{font-size:18px;line-height:1.65;max-width:660px;margin:0}.meta{font-size:12px;color:var(--muted);margin:24px 0 0}section{padding:48px 0;border-bottom:1px solid var(--line);scroll-margin-top:24px}.section-title{display:flex;align-items:baseline;gap:16px;margin-bottom:24px}.section-number{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}h2{font-size:24px;line-height:1.3;font-weight:500;letter-spacing:-.4px;margin:0}h3{font-size:16px;line-height:1.6;font-weight:600;margin:30px 0 10px}p{margin:0 0 16px}p:last-child{margin-bottom:0}ul,ol{padding-left:21px;margin:12px 0 20px}li{padding-left:2px;margin-bottom:8px}strong{font-weight:600}code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.88em;overflow-wrap:anywhere}p code,td code,li code{background:#f4f4f5;padding:2px 4px}.note{border-left:2px solid #a1a1aa;padding:0 0 0 18px;margin:24px 0;color:#52525b}.small{font-size:13px;color:var(--muted)}.diagram{margin:24px 0;border:1px solid var(--line);padding:24px}.diagram figcaption{font-size:12px;color:var(--muted);margin-top:18px;line-height:1.6}.arch{display:grid;grid-template-columns:1fr 30px 1.2fr 30px 1fr;align-items:center;gap:8px}.box{border:1px solid #d4d4d8;padding:16px;line-height:1.5;min-width:0}.box b{font-size:14px;font-weight:600;display:block;margin-bottom:6px}.box span{font-size:12px;color:#52525b;display:block}.arrow{text-align:center;color:#71717a}.arch-sub{margin-top:18px;border-top:1px solid var(--line);padding-top:16px;display:flex;gap:20px;align-items:baseline;font-size:13px}.arch-sub code{white-space:nowrap}.table-wrap{overflow-x:auto;margin:22px 0}table{border-collapse:collapse;width:100%;font-size:13px;line-height:1.7}th,td{text-align:left;vertical-align:top;border-bottom:1px solid var(--line);padding:12px 12px 12px 0}th{font-weight:600;color:#52525b}td:first-child{white-space:nowrap}th:last-child,td:last-child{padding-right:0}pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;font-size:12px;border:1px solid var(--line);padding:20px;margin:20px 0;background:var(--soft)}pre code{font-size:inherit}.columns{display:grid;grid-template-columns:1fr 1fr;gap:28px}.columns h3{margin-top:0}.controls{display:flex;gap:20px;flex-wrap:wrap;margin:0 0 20px}.controls button,.text-button{border:0;border-bottom:1px solid transparent;background:none;padding:2px 0;font-size:13px;color:var(--muted)}.controls button[aria-pressed="true"]{border-bottom-color:#18181b;color:#18181b}.controls button:hover{color:#18181b}.example-label{font-size:12px;color:var(--muted);margin:0 0 16px}.tree{border-left:1px solid #d4d4d8;margin:16px 0 16px 10px;padding-left:20px}.tree .node{padding:8px 0;font-size:14px}.operator{font:11px ui-monospace,SFMono-Regular,Consolas,monospace;display:inline-block;border:1px solid #d4d4d8;padding:1px 6px;margin-right:8px;color:#52525b}.tree .tree{margin-bottom:0}.example-result{border-top:1px solid var(--line);padding-top:18px;margin-top:20px}.example-result b{font-size:14px;font-weight:600}.example-result p{font-size:13px;margin-top:5px}.citation{border:0;background:none;text-decoration:underline;text-underline-offset:4px;padding:0;font:inherit;cursor:pointer}.source-excerpt{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}.source-excerpt blockquote{margin:8px 0 12px;padding-left:16px;border-left:2px solid #d4d4d8;font-size:14px}.source-excerpt code{font-size:11px}.version-rows{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;display:grid;gap:12px}.version-row{display:grid;grid-template-columns:85px 1fr 70px;gap:12px;align-items:baseline}.version-row span:first-child{color:#71717a}.version-explanation{margin-top:20px;border-top:1px solid var(--line);padding-top:16px;font-size:13px}.sequence{list-style:none;counter-reset:step;margin:0;padding:0}.sequence li{position:relative;margin:0 0 0 11px;padding:0 0 24px 28px;border-left:1px solid #d4d4d8;font-size:13px}.sequence li:before{counter-increment:step;content:counter(step);position:absolute;left:-11px;top:0;width:21px;height:21px;background:#fff;border:1px solid #d4d4d8;font-size:10px;display:grid;place-items:center}.sequence li:last-child{padding-bottom:0;border-left-color:transparent}.sequence b{display:block;font-size:14px;font-weight:600}.sequence span{display:block;color:#52525b;margin-top:3px}details{border-top:1px solid var(--line);padding:14px 0}summary{cursor:pointer;font-size:13px;text-underline-offset:4px}details p{font-size:13px;margin-top:12px}footer{padding:30px 0 60px;font-size:12px;color:var(--muted)}footer p{margin-bottom:10px}.source-list{list-style:none;padding:0;margin:12px 0 0}.source-list li{margin:6px 0}.building{color:var(--muted);font-size:14px}
+@media(min-width:1500px){.layout{gap:86px}}@media(max-width:1050px){.layout{display:block;max-width:850px;padding:0 36px}.sidebar{display:none}.main{max-width:none}.mobile-contents{display:block;border-bottom:1px solid var(--line);padding:16px 0}.mobile-contents summary{font-size:13px}.mobile-contents ol{columns:2;font-size:13px;list-style:none;padding:0;margin-top:16px}.mobile-contents li{break-inside:avoid;margin-bottom:8px}.mobile-contents a{text-decoration:none;color:#52525b}.masthead{padding-top:28px}.arch{grid-template-columns:1fr 20px 1.2fr 20px 1fr;gap:4px}.box{padding:12px}}
+@media(max-width:600px){body{font-size:14px}.layout{padding:0 22px}.masthead{padding-bottom:32px}h1{font-size:30px}.lead{font-size:16px}section{padding:34px 0}h2{font-size:21px}.section-title{gap:12px;margin-bottom:20px}.diagram{padding:18px}.arch{grid-template-columns:1fr;gap:10px}.arrow{transform:rotate(90deg);line-height:1}.arch-sub{display:block}.arch-sub code{display:block;margin-bottom:5px}.columns{grid-template-columns:1fr;gap:20px}.version-row{grid-template-columns:65px minmax(0,1fr) 40px;gap:7px;font-size:11px}.controls{gap:14px}.mobile-contents ol{columns:1}th,td{padding:10px 10px 10px 0}.table-wrap table{min-width:460px}pre{padding:15px;font-size:11px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}@media print{body{font-size:10pt;line-height:1.6}.layout{display:block;padding:0;max-width:none}.sidebar,.mobile-contents,.skip,.controls{display:none}.main{max-width:none}.masthead{padding-top:0}section{padding:22px 0;break-inside:auto}h2,h3{break-after:avoid}.diagram,pre,tr{break-inside:avoid}a{color:inherit}.diagram{padding:16px}footer{padding-bottom:0}}
+[hidden]{display:none!important}
+.skip{top:12px;left:12px;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);padding:0}.skip:focus{width:auto;height:auto;overflow:visible;clip-path:none;padding:10px}
+@media(max-width:600px){.table-wrap table{min-width:0;table-layout:fixed}.table-wrap th:first-child,.table-wrap td:first-child{width:38%;white-space:normal;overflow-wrap:anywhere}}
+.record-explorer{display:grid;grid-template-columns:170px minmax(0,1fr);border:1px solid var(--line);margin:24px 0}.record-menu{border-right:1px solid var(--line);padding:14px 0}.record-menu p{font-size:11px;color:var(--muted);padding:0 16px;margin:6px 0}.record-menu p:not(:first-child){margin-top:22px}.record-list{list-style:none;margin:0;padding:0}.record-list li{margin:0;padding:0}.record-list button{display:block;width:100%;text-align:left;border:0;border-left:2px solid transparent;background:none;padding:8px 14px;font:12px ui-monospace,SFMono-Regular,Consolas,monospace;color:#71717a;line-height:1.5}.record-list button:hover{color:#18181b;background:var(--soft)}.record-list button[aria-pressed="true"]{border-left-color:#18181b;color:#18181b;background:#f4f4f5}.record-list button:focus-visible{outline-offset:-3px}.record-detail{min-width:0;padding:22px}.record-detail h3{margin:0 0 8px;font:14px ui-monospace,SFMono-Regular,Consolas,monospace}.record-detail p{font-size:13px;color:#52525b;margin-bottom:18px}.record-detail pre{padding:0;border:0;background:none;margin:0;font-size:11px}.record-detail pre code{overflow-wrap:anywhere}.record-detail .object-label{font-size:11px;color:var(--muted);margin:0 0 14px}
+@media(max-width:700px){.record-explorer{grid-template-columns:1fr}.record-menu{border-right:0;border-bottom:1px solid var(--line);padding:12px 0}.record-list{display:flex;flex-wrap:wrap;padding:0 10px;gap:2px 6px}.record-list button{border-left:0;border-bottom:1px solid transparent;padding:6px 5px}.record-list button[aria-pressed="true"]{border-bottom-color:#18181b;background:none}.record-menu p:not(:first-child){margin-top:12px}.record-detail{padding:18px}}
+@media print{.record-menu{display:none}.record-explorer{display:block}.record-detail[hidden]{display:block!important}.record-detail+.record-detail{border-top:1px solid var(--line)}}
+.object-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:22px}.object-columns>div{min-width:0}.record-detail .object-label{padding-bottom:8px;border-bottom:1px solid var(--line);margin-bottom:12px}.object-columns>div+div{border-left:1px solid var(--line);padding-left:20px}
+@media(min-width:1051px){#model .record-explorer{grid-template-columns:150px minmax(0,1fr)}.record-detail{padding:18px}.record-detail pre{font-size:11px}}
+@media(max-width:600px){.object-columns{grid-template-columns:1fr;gap:24px}.object-columns>div+div{border-left:0;padding-left:0}.record-detail pre{font-size:11px}}
+.schema-highlight{background:#fff0a8;color:inherit;padding:1px 2px;margin:0 -2px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+</style>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<div class="layout">
+<aside class="sidebar" aria-label="Document navigation">
+  <p class="name">Appeal Letter Assistant</p><p class="subtitle">System design</p>
+  <nav aria-label="Sections"><ol>
+    <li><a href="#goal"><span class="nav-number">01</span>Design goal</a></li>
+    <li><a href="#model"><span class="nav-number">02</span>Data model</a></li>
+    <li><a href="#policy"><span class="nav-number">03</span>Policy and paths</a></li>
+    <li><a href="#citations"><span class="nav-number">04</span>Citations and sources</a></li>
+    <li><a href="#analysis"><span class="nav-number">05</span>Analysis lifecycle</a></li>
+    <li><a href="#review"><span class="nav-number">06</span>Editing and approval</a></li>
+    <li><a href="#quality"><span class="nav-number">07</span>Quality and scope</a></li>
+  </ol></nav>
+</aside>
+<main class="main" id="content">
+<header class="masthead">
+  <p class="eyebrow">Appeal Letter Assistant</p>
+  <h1>System design</h1>
+  <p class="lead">Turn a case packet into a supported appeal argument, then give the reviewer the evidence and control to approve it.</p>
+  <p class="meta">Henry Deutsch · Telcor take-home · December 2, 2026</p>
+</header>
+<details class="mobile-contents"><summary>Contents</summary><ol>
+<li><a href="#goal">01 &nbsp; Design goal</a></li><li><a href="#model">02 &nbsp; Data model</a></li><li><a href="#policy">03 &nbsp; Policy and paths</a></li><li><a href="#citations">04 &nbsp; Citations and sources</a></li><li><a href="#analysis">05 &nbsp; Analysis lifecycle</a></li><li><a href="#review">06 &nbsp; Editing and approval</a></li><li><a href="#quality">07 &nbsp; Quality and scope</a></li>
+</ol></details>
+<section id="goal"><div class="section-title"><span class="section-number">01</span><h2>Design goal</h2></div>
+<p>My primary goal here was to focus on the review workflow. This means making good use of the time of the people who will review and edit these appeal letters.</p>
+<p>I deferred work on things like an always-on agent that scrapes the resources that this app uses. I also didn't touch the submission flow, since the project doesn't have any indication forms for these insurance companies that you need to fill out before submission.</p>
+<p>It supports 2 types of outcomes: (1) The model has enough evidence to draft an appeal, and it does so (2) it lacks information for some reason. It will tell the user whether that's because of a lack of information, or potentially a conflict of information that needs to be cleared up. The user can optionally generate a report anyway.</p>
+</section>
+<section id="model"><div class="section-title"><span class="section-number">02</span><h2>Data model</h2></div>
+<p>Complete object schemas. Examples track the breast cancer example in the GitHub.</p>
+<div class="record-explorer" id="record-explorer">
+<nav class="record-menu" aria-label="Data objects">
+<p>Records</p>
+<ul class="record-list">
+<li><button type="button" id="record-button-case" data-record="case" aria-controls="record-case" aria-pressed="true">Case</button></li>
+<li><button type="button" id="record-button-document" data-record="document" aria-controls="record-document" aria-pressed="false">Document</button></li>
+<li><button type="button" id="record-button-policy" data-record="policy" aria-controls="record-policy" aria-pressed="false">Policy</button></li>
+<li><button type="button" id="record-button-run" data-record="run" aria-controls="record-run" aria-pressed="false">Run</button></li>
+<li><button type="button" id="record-button-draft" data-record="draft" aria-controls="record-draft" aria-pressed="false">Draft</button></li>
+<li><button type="button" id="record-button-archive" data-record="archive" aria-controls="record-archive" aria-pressed="false">ArchivedVersion</button></li>
+<li><button type="button" id="record-button-message" data-record="message" aria-controls="record-message" aria-pressed="false">Message</button></li>
+<li><button type="button" id="record-button-chat-state" data-record="chat-state" aria-controls="record-chat-state" aria-pressed="false">ChatState</button></li>
+</ul>
+<p>Nested JSON objects</p>
+<ul class="record-list">
+<li><button type="button" id="record-button-node" data-record="node" aria-controls="record-node" aria-pressed="false">PolicyNode</button></li>
+<li><button type="button" id="record-button-path" data-record="path" aria-controls="record-path" aria-pressed="false">PolicyPath</button></li>
+<li><button type="button" id="record-button-citation" data-record="citation" aria-controls="record-citation" aria-pressed="false">Citation</button></li>
+<li><button type="button" id="record-button-json-value" data-record="json-value" aria-controls="record-json-value" aria-pressed="false">JsonValue</button></li>
+</ul>
+</nav>
+<div class="record-panels">
+<div class="record-detail" id="record-case" data-record-panel="case" role="region" aria-labelledby="record-button-case">
+<h3>Case</h3><p>All related documents, runs, archived letters, and chat messages. latestRunId selects the current Run; it does not replace the runs relation.</p>
+<div class="object-columns"><div><p class="object-label">Object schema</p><pre><code>type Case = {
+  id: string;
+  title: string;
+  currentPolicyId: string | null;
+  latestRunId: string | null;
+  chatVersion: number;
+  createdAt: Date;
+  updatedAt: Date;
+  currentPolicy: Policy | null;
+  latestRun: Run | null;
+  <mark class="schema-highlight">documents</mark>: Document[];
+  <mark class="schema-highlight">runs</mark>: Run[];
+  draft: Draft | null;
+  versions: ArchivedVersion[];
+  messages: Message[];
+};</code></pre></div><div><p class="object-label">Example · relations included</p><pre><code>{
+  id: &quot;synthetic-appeal-case&quot;,
+  title: &quot;Maria L. Santos&quot;,
+  currentPolicyId: &quot;policy-1&quot;,
+  latestRunId: &quot;run-2&quot;,
+  chatVersion: 0,
+  createdAt: &quot;2026-12-02T20:00:00Z&quot;,
+  updatedAt: &quot;2026-12-02T20:03:00Z&quot;,
+  currentPolicy: { id: &quot;policy-1&quot; },
+  latestRun: { id: &quot;run-2&quot; },
+  <mark class="schema-highlight">documents</mark>: [
+    { id: &quot;synthetic-claim-json&quot; },
+    { id: &quot;synthetic-denial-json&quot; },
+    { id: &quot;synthetic-requisition-json&quot; },
+    { id: &quot;synthetic-clinical-document-json&quot; },
+    { id: &quot;synthetic-pathology-report-json&quot; },
+    { id: &quot;synthetic-policy-md&quot; }
+  ],
+  <mark class="schema-highlight">runs</mark>: [{ id: &quot;run-1&quot; }, { id: &quot;run-2&quot; }],
+  draft: { caseId: &quot;synthetic-appeal-case&quot; },
+  versions: [{ id: &quot;version-1&quot; }, { id: &quot;version-2&quot; }],
+  messages: [{ id: 1 }]
+}</code></pre></div></div>
+</div>
+<div class="record-detail" id="record-document" data-record-panel="document" role="region" aria-labelledby="record-button-document">
+<h3>Document</h3><p>Immutable source content with its Case, replacement chain, and the Policies and Runs that reference it.</p>
+<div class="object-columns"><div><p class="object-label">Object schema</p><pre><code>type Document = {
+  id: string;
+  caseId: string;
+  name: string;
+  format: string;
+  content: string;
+  contentHash: string;
+  provenance: string;
+  active: boolean;
+  replacesId: string | null;
+  createdAt: Date;
+  case: Case;
+  replaces: Document | null;
+  replacements: Document[];
+  policies: Policy[];
+  runs: Run[];
+};</code></pre></div><div><p class="object-label">Example · relations included</p><pre><code>{
+  id: &quot;synthetic-pathology-report-json&quot;,
+  caseId: &quot;synthetic-appeal-case&quot;,
+  name: &quot;pathology-report.json&quot;,
+  format: &quot;json&quot;,
+  content: JSON.stringify({ biomarkers: { her2: { result: &quot;Negative&quot;, score: &quot;1+&quot; } } }),
+  contentHash: &quot;5a14df753202aa2a…&quot;,
+  provenance: &quot;Synthetic GitHub packet&quot;,
+  active: true,
+  replacesId: null,
+  createdAt: &quot;2026-12-02T20:00:00Z&quot;,
+  case: { id: &quot;synthetic-appeal-case&quot; },
+  replaces: null,
+  replacements: [],
+  policies: [],
+  runs: [{ id: &quot;run-1&quot; }, { id: &quot;run-2&quot; }]
+}</code></pre></div></div>
+</div>
+<div class="record-detail" id="record-policy" data-record-panel="policy" role="region" aria-labelledby="record-button-policy">
+<h3>Policy</h3><p>The saved policy interpretation, its cited prose summary, JSON rule tree, citation catalog, and source-document and Run relations.</p>
+<div class="object-columns"><div><p class="object-label">Object schema</p><pre><code>type Policy = {
+  id: string;
+  scope: string;
+  <mark class="schema-highlight">summary</mark>: string | null;
+  <mark class="schema-highlight">tree</mark>: PolicyNode;
+  citationIds: string[];
+  citations: Citation[];
+  model: string;
+  promptVersion: string;
+  createdAt: Date;
+  documents: Document[];
+  runs: Run[];
+  currentFor: Case[];
+};</code></pre></div><div><p class="object-label">Example · relations included</p><pre><code>{
+  id: &quot;policy-1&quot;,
+  scope: &quot;CPT 81432 multigene panel&quot;,
+  <mark class="schema-highlight">summary</mark>: &quot;[Written outline of boolean logic that represents the Policy...]&quot;,
+  <mark class="schema-highlight">tree</mark>: panelRule,
+  citationIds: [&quot;p_panel&quot;],
+  citations: [panelClause, tripleNegativeIndication, subtypeDefinition],
+  model: &quot;gpt-6.2-sol&quot;,
+  promptVersion: &quot;appeal-v9&quot;,
+  createdAt: &quot;2026-12-02T20:00:00Z&quot;,
+  documents: [{ id: &quot;synthetic-policy-md&quot; }],
+  runs: [{ id: &quot;run-1&quot; }, { id: &quot;run-2&quot; }],
+  currentFor: [{ id: &quot;synthetic-appeal-case&quot; }]
+}</code></pre></div></div>
+</div>
+<div class="record-detail" id="record-run" data-record-panel="run" role="region" aria-labelledby="record-button-run">
+<h3>Run</h3><p>A completed appeal or information request linked to its Case, Policy, exact documents, prior Run, input archive, and saved output versions.</p>
+<div class="object-columns"><div><p class="object-label">Object schema</p><pre><code>type Run = {
+  id: string;
+  caseId: string;
+  requestId: string;
+  policyId: string | null;
+  previousRunId: string | null;
+  inputVersionId: string | null;
+  outputType: &quot;appeal&quot; | &quot;information_request&quot;;
+  policyPaths: PolicyPath[];
+  citations: Citation[];
+  assessment: &quot;supported&quot; | &quot;not_supported&quot; | &quot;unclear&quot;;
+  <mark class="schema-highlight">summary</mark>: string;
+  model: string;
+  promptVersion: string;
+  createdAt: Date;
+  case: Case;
+  policy: Policy | null;
+  previousRun: Run | null;
+  subsequentRuns: Run[];
+  inputVersion: ArchivedVersion | null;
+  documents: Document[];
+  latestFor: Case[];
+  drafts: Draft[];
+  versions: ArchivedVersion[];
+};</code></pre></div><div><p class="object-label">Example · relations included</p><pre><code>{
+  id: &quot;run-2&quot;,
+  caseId: &quot;synthetic-appeal-case&quot;,
+  requestId: &quot;11111111-1111-4111-8111-111111111111&quot;,
+  policyId: &quot;policy-1&quot;,
+  previousRunId: &quot;run-1&quot;,
+  inputVersionId: &quot;version-1&quot;,
+  outputType: &quot;appeal&quot;,
+  policyPaths: [tripleNegativePath],
+  citations: [tumorEvidence, erEvidence, prEvidence, her2Evidence],
+  assessment: &quot;supported&quot;,
+  <mark class="schema-highlight">summary</mark>: &quot;Primary breast cancer and negative ER, PR, and HER2 support the panel indication.&quot;,
+  model: &quot;gpt-6.2-sol&quot;,
+  promptVersion: &quot;appeal-v9&quot;,
+  createdAt: &quot;2026-12-02T20:02:00Z&quot;,
+  case: { id: &quot;synthetic-appeal-case&quot; },
+  policy: { id: &quot;policy-1&quot; },
+  previousRun: { id: &quot;run-1&quot; },
+  subsequentRuns: [],
+  inputVersion: { id: &quot;version-1&quot; },
+  documents: [
+    { id: &quot;synthetic-claim-json&quot; },
+    { id: &quot;synthetic-denial-json&quot; },
+    { id: &quot;synthetic-requisition-json&quot; },
+    { id: &quot;synthetic-clinical-document-json&quot; },
+    { id: &quot;synthetic-pathology-report-json&quot; },
+    { id: &quot;synthetic-policy-md&quot; }
+  ],
+  latestFor: [{ id: &quot;synthetic-appeal-case&quot; }],
+  drafts: [{ caseId: &quot;synthetic-appeal-case&quot; }],
+  versions: [{ id: &quot;version-2&quot; }]
+}</code></pre></div></div>
+</div>
+<div class="record-detail" id="record-draft" data-record-panel="draft" role="region" aria-labelledby="record-button-draft">
+<h3>Draft</h3><p>The current output, keyed by caseId, with its originating Run and optional approved archive. Letter text is editable; an information request is displayed read-only.</p>
+<div class="object-columns"><div><p class="object-label">Object schema</p><pre><code>type Draft = {
+  caseId: string;
+  body: string;
+  runId: string | null;
+  revision: number;
+  approvedVersionId: string | null;
+  updatedAt: Date;
+  case: Case;
+  run: Run | null;
+  approvedVersion: ArchivedVersion | null;
+};</code></pre></div><div><p class="object-label">Example · relations included</p><pre><code>{
+  caseId: &quot;synthetic-appeal-case&quot;,
+  body: &quot;Please reconsider CPT 81432. The primary tumor and triple-negative findings support the panel indication [1](#case:e_tumor) [2](#case:e_er) [3](#case:e_pr) [4](#case:e_her2) [P1](#policy:p_panel).&quot;,
+  runId: &quot;run-2&quot;,
+  revision: 3,
+  approvedVersionId: null,
+  updatedAt: &quot;2026-12-02T20:03:00Z&quot;,
+  case: { id: &quot;synthetic-appeal-case&quot; },
+  run: { id: &quot;run-2&quot; },
+  approvedVersion: null
+}</code></pre></div></div>
+</div>
+<div class="record-detail" id="record-archive" data-record-panel="archive" role="region" aria-labelledby="record-button-archive">
+<h3>ArchivedVersion</h3><p>Fixed appeal or information-request text with editable name and deletion metadata. Letter versions can be approved or supplied to related Runs as editing context.</p>
+<div class="object-columns"><div><p class="object-label">Object schema</p><pre><code>type ArchivedVersion = {
+  id: string;
+  caseId: string;
+  name: string | null;
+  deletedAt: Date | null;
+  body: string;
+  runId: string | null;
+  kind: &quot;generated&quot; | &quot;manual&quot; | &quot;pre_reanalysis&quot; | &quot;approved&quot; | &quot;information_request&quot;;
+  createdAt: Date;
+  approvedAt: Date | null;
+  case: Case;
+  run: Run | null;
+  inputForRuns: Run[];
+  approvedDrafts: Draft[];
+};</code></pre></div><div><p class="object-label">Example · relations included</p><pre><code>{
+  id: &quot;version-1&quot;,
+  caseId: &quot;synthetic-appeal-case&quot;,
+  name: null,
+  deletedAt: null,
+  body: &quot;Please reconsider CPT 81432. The primary tumor and triple-negative findings support the panel indication [1](#case:e_tumor) [2](#case:e_er) [3](#case:e_pr) [4](#case:e_her2) [P1](#policy:p_panel).&quot;,
+  runId: &quot;run-1&quot;,
+  kind: &quot;generated&quot;,
+  createdAt: &quot;2026-12-02T20:00:00Z&quot;,
+  approvedAt: null,
+  case: { id: &quot;synthetic-appeal-case&quot; },
+  run: { id: &quot;run-1&quot; },
+  inputForRuns: [{ id: &quot;run-2&quot; }],
+  approvedDrafts: []
+}</code></pre></div></div>
+</div>
+<div class="record-detail" id="record-message" data-record-panel="message" role="region" aria-labelledby="record-button-message">
+<h3>Message</h3><p>A saved chat message with optional Case and provider-response context.</p>
+<div class="object-columns"><div><p class="object-label">Object schema</p><pre><code>type Message = {
+  id: number;
+  role: &quot;user&quot; | &quot;assistant&quot;;
+  content: string;
+  requestId: string | null;
+  createdAt: Date;
+  responseItems: JsonValue | null;
+  caseId: string | null;
+  case: Case | null;
+};</code></pre></div><div><p class="object-label">Example · relations included</p><pre><code>{
+  id: 1,
+  role: &quot;user&quot;,
+  content: &quot;Which policy indication supports this panel?&quot;,
+  requestId: null,
+  createdAt: &quot;2026-12-02T20:01:00Z&quot;,
+  responseItems: null,
+  caseId: &quot;synthetic-appeal-case&quot;,
+  case: { id: &quot;synthetic-appeal-case&quot; }
+}</code></pre></div></div>
+</div>
+<div class="record-detail" id="record-chat-state" data-record-panel="chat-state" role="region" aria-labelledby="record-button-chat-state">
+<h3>ChatState</h3><p>A version counter for the shared-chat history.</p>
+<div class="object-columns"><div><p class="object-label">Object schema</p><pre><code>type ChatState = {
+  id: number;
+  version: number;
+};</code></pre></div><div><p class="object-label">Example · relations included</p><pre><code>{ id: 1, version: 0 }</code></pre></div></div>
+</div>
+<div class="record-detail" id="record-node" data-record-panel="node" role="region" aria-labelledby="record-button-node">
+<h3>PolicyNode</h3><p>A condition or an all/any group. Only groups have children. Citations support each clause or logical relationship.</p>
+<div class="object-columns"><div><p class="object-label">Object schema</p><pre><code>type PolicyNode = {
+  id: string;
+  type: "condition";
+  description: string;
+  citationIds: string[];
+} | {
+  id: string;
+  type: "all" | "any";
+  description: string;
+  citationIds: string[];
+  children: PolicyNode[];
+};</code></pre></div><div><p class="object-label">Example</p><pre><code>const panelRule = {
+  id: &quot;panel&quot;,
+  type: &quot;all&quot;,
+  description: &quot;Primary tumor and a qualifying indication&quot;,
+  citationIds: [&quot;p_panel&quot;],
+  children: [
+    {
+      id: &quot;primary_tumor&quot;,
+      type: &quot;condition&quot;,
+      description: &quot;Qualifying primary solid tumor&quot;,
+      citationIds: [&quot;p_panel&quot;]
+    },
+    {
+      id: &quot;indications&quot;,
+      type: &quot;any&quot;,
+      description: &quot;At least one qualifying indication&quot;,
+      citationIds: [&quot;p_panel&quot;],
+      children: [
+        {
+          id: &quot;triple_negative&quot;,
+          type: &quot;condition&quot;,
+          description: &quot;Triple-negative breast cancer&quot;,
+          citationIds: [
+            &quot;p_tnbc&quot;, &quot;p_tnbc_definition&quot;
+          ]
+        }
+        // Other indications omitted.
+      ]
+    }
+    // Applicable scope/exclusions omitted.
+  ]
+};</code></pre></div></div>
+</div>
+<div class="record-detail" id="record-path" data-record-panel="path" role="region" aria-labelledby="record-button-path">
+<h3>PolicyPath</h3><p>One independently sufficient affirmative argument. Each block links a Policy condition to a case-specific statement and evidence citations.</p>
+<div class="object-columns"><div><p class="object-label">Object schema</p><pre><code>type PolicyPath = {
+  id: string;
+  policyId: string;
+  summary: string;
+  blocks: {
+    conditionId: string;
+    statement: string;
+    evidenceCitationIds: string[];
+  }[];
+};</code></pre></div><div><p class="object-label">Example</p><pre><code>const tripleNegativePath = {
+  id: &quot;path-tnbc&quot;,
+  policyId: &quot;policy-1&quot;,
+  summary: &quot;Primary tumor plus triple-negative subtype&quot;,
+  blocks: [
+    {
+      conditionId: &quot;primary_tumor&quot;,
+      statement: &quot;Primary right breast invasive ductal carcinoma.&quot;,
+      evidenceCitationIds: [&quot;e_tumor&quot;]
+    },
+    {
+      conditionId: &quot;triple_negative&quot;,
+      statement: &quot;ER, PR, and HER2 are negative.&quot;,
+      evidenceCitationIds: [
+        &quot;e_er&quot;, &quot;e_pr&quot;, &quot;e_her2&quot;
+      ]
+    }
+  ]
+};</code></pre></div></div>
+</div>
+<div class="record-detail" id="record-citation" data-record-panel="citation" role="region" aria-labelledby="record-button-citation">
+<h3>Citation</h3><p>The same shape serves both citation catalogs. Policy owns policy citations; Run owns case-evidence citations in a separate namespace.</p>
+<div class="object-columns"><div><p class="object-label">Object schema</p><pre><code>type Citation = {
+  id: string;
+  documentId: string;
+  location: string;
+  exactExcerpt: string;
+};</code></pre></div><div><p class="object-label">Example</p><pre><code>const her2Evidence = {
+  id: &quot;e_her2&quot;,
+  documentId: &quot;synthetic-pathology-report-json&quot;,
+  location:
+    &quot;json:/biomarkers/her2/result@0:8&quot;,
+  exactExcerpt: &quot;Negative&quot;
+};</code></pre></div></div>
+</div>
+<div class="record-detail" id="record-json-value" data-record-panel="json-value" role="region" aria-labelledby="record-button-json-value">
+<h3>JsonValue</h3><p>JSON data accepted by Message.responseItems. It can contain primitives, arrays, or nested objects.</p>
+<div class="object-columns"><div><p class="object-label">Object schema</p><pre><code>type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | JsonValue[]
+  | { [key: string]: JsonValue };</code></pre></div><div><p class="object-label">Example</p><pre><code>{ result: "Negative", score: "1+" }</code></pre></div></div>
+</div>
+</div>
+</div>
+<p class="small">All model fields and relationships are included. Nested JSON fields use the object types listed above. Dates in examples are ISO strings; generated IDs and timestamps are illustrative.</p>
+<p>A Run is created after generation and validation succeed. Request progress and errors stay in the active operation and UI. The initial model omits persistent execution status, a generation-reason field, and a separate change summary.</p>
+<p>There is no second collection of findings, criteria, questions, or review records duplicating the same reasoning. PolicyPaths carry affirmative arguments; the overall assessment explains uncertainty and gaps.</p>
+</section>
+<section id="policy"><div class="section-title"><span class="section-number">03</span><h2>Policy and paths</h2></div>
+<p>The Arguments tab has the following structure:</p>
+<ul>
+<li>Determination: application code maps <code>Run.assessment</code> to “Send Appeal,” “Missing Information,” or “Appeal Not Supported.”</li>
+<li>Policy: built from <code>Policy.summary</code>, generated at the time of Policy creation. This happens in the first analysis and is reused. <code>Policy.summary</code> is a written version of the boolean logic of the policy.</li>
+<li>Summary: built from <code>Run.summary</code>, generated at the time of analysis.</li>
+<li>Arguments: each <code>Run.policyPaths</code> entry creates one section. Its <code>summary</code> becomes the introductory paragraph; each block's <code>statement</code> becomes a bullet. Multiple paths are numbered.</li>
+<li>Citations: each block's <code>evidenceCitationIds</code> resolves through <code>Run.citations</code> to clickable links that open the original source excerpt.</li>
+</ul>
+<figure class="diagram" aria-label="Worked policy example">
+<p class="example-label">Worked example · CPT 81432 multigene panel · Exercise packet</p>
+<div class="tree"><div class="node"><span class="operator">ALL</span>Applicable panel requirements</div><div class="tree"><div class="node">Qualifying primary solid tumor</div><div class="node"><span class="operator">ANY</span>At least one qualifying indication</div><div class="tree"><div class="node">Triple-negative breast cancer</div><div class="node small">Other personal-history, family-history, or tumor/risk routes</div></div><div class="node">Applicable test scope and exclusions</div></div></div>
+<p class="small">Abbreviated tree. The complete Policy retains all alternatives and applicable exclusions.</p>
+
+</figure>
+</section>
+<section id="citations"><div class="section-title"><span class="section-number">04</span><h2>Citations and sources</h2></div>
+<p>Application code issues citation anchors and copies excerpts from the original source. The model selects those references when it makes a claim.</p>
+<figure class="diagram"><p>The pathology report records a negative HER2 result. <button class="citation" type="button" data-open-source="her2-source" aria-controls="her2-source" aria-expanded="false">[View source]</button></p>
+<details id="her2-source" class="source-excerpt"><summary>pathology-report.json · HER2 result</summary><blockquote>Negative</blockquote><p><code>location: json:/biomarkers/her2/result@0:8</code><br><code>documentId: example-pathology-v1</code></p><p>Surrounding fields identify the marker as HER2, the method as immunohistochemistry, and the score as 1+. Each field has its own citation anchor.</p></details>
+<figcaption>The excerpt and field path come from the supplied packet. The document ID is illustrative. Nearby context helps interpretation without widening the exact excerpt being cited.</figcaption></figure>
+<h3>Put references at the claim they support</h3>
+<p>Policy owns its policy-source citation catalog. Summary links use Markdown targets such as <code>[P1](#policy:CITATION_ID)</code> and resolve only through that catalog. Passages referenced only in the summary are retained in the catalog and source-document relations. Newly created Policies require a nonempty summary with at least one valid policy citation; case-evidence citations cannot appear in it.</p>
+<p>Root citations establish identity and scope, group citations support logical relationships, and condition citations identify the governing clauses. A citation to the entire policy alone leaves too much work for the reviewer.</p>
+<p>Run owns its case-evidence catalog in a separate namespace. A PolicyPath block references a Policy condition and the evidence establishing it. The policy citation can be resolved through that condition without copying it into every block.</p>
+<h3>Replace sources without losing history</h3>
+<p>Cases contain generic documents with names, formats, provenance, and immutable content. They have no six required filename slots. The model assesses whether the needed information exists across the packet, including when files have been renamed or combined.</p>
+<p>Editing a source creates a replacement with a new ID. Removing a source makes it inactive. Earlier content remains available to the Runs and citations that used it. Unchanged documents are referenced again without copying their full contents.</p>
+<figure class="diagram" aria-label="Source and Policy versioning example"><div class="controls" data-switcher="versions" role="group" aria-label="Versioning scenario" hidden><button type="button" data-value="same" aria-pressed="true">Same packet</button><button type="button" data-value="replace" aria-pressed="false">Replace evidence</button><button type="button" data-value="rebuild" aria-pressed="false">Rebuild Policy</button></div>
+<div data-group="versions" data-pane="same"><div class="version-rows"><div class="version-row"><span>Run 1</span><span>D1 · D2 · D3</span><span>P1</span></div><div class="version-row"><span>Run 2</span><span>D1 · D2 · D3</span><span>P1</span></div></div><p class="version-explanation">Both runs reference the same documents and Policy. Only the new analysis and letter records need to be saved.</p></div>
+<div data-group="versions" data-pane="replace"><div class="version-rows"><div class="version-row"><span>Run 1</span><span>D1 · D2 · D3</span><span>P1</span></div><div class="version-row"><span>Run 2</span><span>D1 · D4 · D3</span><span>P1</span></div></div><p class="version-explanation">D4 replaces clinical source D2. D2 remains available to Run 1. The unchanged Policy P1 is reused; uploading D4 alone does not start Run 2.</p></div>
+<div data-group="versions" data-pane="rebuild"><div class="version-rows"><div class="version-row"><span>Run 1</span><span>D1 · D2 · D3</span><span>P1</span></div><div class="version-row"><span>Run 2</span><span>D5 · D2 · D3</span><span>P2</span></div></div><p class="version-explanation">D5 replaces policy source D1. An explicitly requested rebuild creates P2. Run 1 still references P1 and D1; merely uploading D5 would not replace the selected Policy.</p></div>
+<figcaption>Illustrative IDs. Each archived letter follows its own Run to its original evidence and Policy, even after the active packet changes.</figcaption></figure>
+<p>Archiving repeats the letter text and checkpoint metadata. It shares the original Run, Policy, and sources. Full text snapshots keep restoration simple; diff reconstruction adds complexity that this scope does not need.</p>
+</section>
+<section id="analysis"><div class="section-title"><span class="section-number">05</span><h2>Analysis lifecycle</h2></div>
+<p>Analyze and Reanalyze are explicit user actions. Uploading a document, saving a draft, opening a case, or inserting a database row never launches generation. There is no ingestion-time extraction service or extra model call to decide whether new evidence matters.</p>
+<figure class="diagram"><ol class="sequence">
+<li><b>Capture the exact inputs</b><span>Flush pending draft edits. Before reanalysis, archive changed working text if needed. Capture document IDs, selected Policy, draft revision, request ID, and the input archive.</span></li>
+<li><b>Read and interpret the packet</b><span>Use full documents and narrower source tools. Reuse the selected Policy, or create one when explicitly needed. Keep prior letter wording as editing context.</span></li>
+<li><b>Produce an appeal or information request</b><span>Create the Policy tree and cited rule summary when needed. Return either an appeal with supported PolicyPaths and letter text, or a cited request for information with no provisional letter. The application records the selected outcome in Run.outputType. The same bounded operation can include several model/tool rounds.</span></li>
+<li><b>Validate before publishing</b><span>Check shape, IDs, complete rule branches, citation ownership, summary links, targets, and exact excerpts. A bounded correction attempt can address rejected output.</span></li>
+<li><b>Commit against the captured state</b><span>Check that the draft revision, active document set, and selected Policy still match. Save the completed Run, a new Policy if needed, and an appeal or information-request history version together; replace the current output.</span></li>
+</ol><figcaption>A user-visible analysis operation, with reasoning and prose produced together. It is not a separate persistent job for every intermediate stage.</figcaption></figure>
+<p>An information request asks the reviewer for the specific evidence needed and explains why it matters. The application stores it with an unclear assessment and no affirmative paths. The middle panel displays it read-only with a <strong>Create Appeal Anyway</strong> action. Only the current request can start that action; older requests remain readable in history.</p>
+<p>Create Appeal Anyway starts another explicit analysis using the existing evidence and request. It creates a separate appeal output that acknowledges unresolved gaps; it does not establish an unsupported PolicyPath or alter the original request. The reviewer can instead add evidence and use Reanalyze.</p>
+<h3>Read broadly before searching narrowly</h3>
+<div class="table-wrap"><table><thead><tr><th>Tool</th><th>Purpose</th></tr></thead><tbody>
+<tr><td><code>readAllDocuments</code></td><td>Return the full original JSON, Markdown, or text in the analysis snapshot, with metadata and citation anchors. Include retained sources for a reused Policy.</td></tr>
+<tr><td><code>searchCaseEvidence</code></td><td>Find passages using local lexical matching. Return exact anchors and neighboring passages from the same document.</td></tr>
+<tr><td><code>readSourcePassage</code></td><td>Read a particular source handle with nearby context. Follow neighboring handles when more context is needed.</td></tr>
+</tbody></table></div>
+<p>The supplied packet is small enough to read in full. Search provides a narrower access path without introducing embeddings or a vector database. A failed keyword search does not establish that evidence is absent. Full JSON contents preserve relationships that isolated field values can obscure.</p>
+<h3>Failure and concurrent edits</h3>
+<p>If generation or validation fails, the current output remains intact. No incomplete Run or empty generated version is created. A pre-reanalysis archive may already exist because it was captured before model execution.</p>
+<p>Revision checks and database row locks prevent delayed saves or completed analysis from silently overwriting newer work. Active source and Policy comparisons prevent publishing against an input selection that changed during generation. Unique request IDs identify completed requests so retries need not create duplicate results.</p>
+<p>Reanalysis receives the exact prior archived letter and instructions to preserve the author's wording where facts and reasoning remain valid. The letter itself is not clinical or policy evidence. Preserving good wording is a prompt objective that still needs review.</p>
+</section>
+<section id="review"><div class="section-title"><span class="section-number">06</span><h2>Editing and approval</h2></div>
+<p>Autosave and history serve different purposes. Autosave protects the editable letter. History preserves appeal versions and read-only information requests.</p>
+<div class="table-wrap"><table><thead><tr><th>Action</th><th>Result</th></tr></thead><tbody>
+<tr><td>Type or autosave</td><td>Update the same Draft every second while dirty. Do not create a history entry for every edit.</td></tr>
+<tr><td>Archive version</td><td>Flush pending edits and capture an immutable checkpoint.</td></tr>
+<tr><td>Reanalyze</td><td>Preserve changed letter text, use it as editing context, then replace the current output on success. Retain each generated appeal or information request in history.</td></tr>
+<tr><td>Create Appeal Anyway</td><td>From the current information request, create a separate appeal that acknowledges unresolved evidence. Keep the original request in history.</td></tr>
+<tr><td>Download letter icon</td><td>Export the displayed letter as Markdown with cited source excerpts as footnotes.</td></tr>
+<tr><td>Restore</td><td>Copy an archived appeal and its originating Run into a working draft. Preserve the archive; approval does not carry forward. Information requests cannot be restored as letters.</td></tr>
+</tbody></table></div>
+<p>Saving, saved, and failed-save states give useful feedback. A failed save must retain unsaved text. Revision checks ensure an older response cannot acknowledge or overwrite an edit it did not save.</p>
+<h3>Changed sources require renewed review</h3>
+<p>A document change makes earlier analysis stale and clears the working approval. It does not delete the old result, rerun the model, or change the selected Policy. The reviewer explicitly requests analysis when the packet is ready, and explicitly rebuilds the Policy when its sources or interpretation need changing.</p>
+<p>The toolbar provides editing, archiving, and a download icon. Existing approval metadata remains attached to its exact historical letter version.</p>
+<p>History labels come from application events such as generation, manual archive, and approval. A separate model call to invent version names would add cost and variability without making those events more precise.</p>
+</section>
+<section id="quality"><div class="section-title"><span class="section-number">07</span><h2>Quality and scope</h2></div>
+<p>Prompt tuning balances concise writing with enough detail to verify the argument. The practical measure is how much work remains for a reviewer to check the evidence, correct the reasoning, and approve the letter.</p>
+<h3>Evaluation cases</h3>
+<div class="table-wrap"><table><thead><tr><th>Change or condition</th><th>Expected behavior</th></tr></thead><tbody>
+<tr><td>Supplied packet</td><td>Build the panel argument through the supported primary-tumor and triple-negative route, with appropriate scope and citations.</td></tr>
+<tr><td>Rename, reorder, or combine files</td><td>Use the available information without requiring particular filenames or six document roles.</td></tr>
+<tr><td>Remove all support for a required fact</td><td>Expose the gap. Do not complete an affirmative path by assumption.</td></tr>
+<tr><td>Introduce unresolved conflicting evidence</td><td>Surface the conflict. Do not silently choose a convenient source.</td></tr>
+<tr><td>Meet one alternative and fail another</td><td>Preserve the distinction between an alternative route and a shared requirement.</td></tr>
+<tr><td>Repeat analysis or replace a source</td><td>Reuse an unchanged Policy and unchanged documents; preserve old citations after replacement.</td></tr>
+<tr><td>Fail generation, race a save, or edit an approved letter</td><td>Preserve working text, reject stale writes, and keep approval tied to exact archived text.</td></tr>
+</tbody></table></div>
+<p>Keep prompts and evaluation cases in the repository and exercise the same analysis functions used by the app. Inspect both the structured argument and the letter. Use HTTP fixtures for isolated UI failure cases; the project's shared database is not a disposable test database.</p>
+<div class="note">Valid structure does not prove sound reasoning. A complete Boolean branch with resolvable citations can still misinterpret the policy or misread the evidence. Human review must check what those citations actually establish.</div>
+<h3>Scope decisions</h3>
+<p>Payer form generation is deferred because the repository supplies no payer form template. The requisition and denial are evidence and submission context, not payer forms to fill out.</p>
+<p>Communication timelines, Gmail integration, and electronic fax were explored as possible extensions. Those conversations did not establish an implementation commitment or the team's actual channel mix. The current focus remains letter generation and review.</p>
+<p>The initial design also avoids a background job system, exhaustive pathway enumeration, automatic ingestion analysis, vector retrieval, per-question persistence, and source duplication on every run. These choices keep the persisted model small enough to inspect and the workflow under the reviewer's control.</p>
+<details><summary>Tradeoffs that would justify revisiting the design</summary><p>Large source collections could justify more advanced retrieval. Unattended work that must survive a server restart could justify persistent execution records and a job runner. Actual submission requirements could justify packet assembly and communication records. Each addition should follow an observed workflow need.</p></details>
+</section>
+<footer><p>Design basis: the agreed decisions in “main chat,” exploratory discussion in “thinking,” the Notion notes “12-2-26 Telcor technical intro,” and the repository's DESIGN.md. The exercise packet supplies the worked policy example.</p><p>Single-file document. Styling, diagrams, and interactions are embedded; no network connection is required.</p></footer>
+</main></div>
+<script>
+const sectionLinks = [...document.querySelectorAll('.sidebar nav a')];
+function updateNavigation(){let current=sectionLinks[0];for(const link of sectionLinks){const section=document.querySelector(link.hash);if(section.getBoundingClientRect().top<=160)current=link;}for(const link of sectionLinks){if(link===current)link.setAttribute('aria-current','location');else link.removeAttribute('aria-current');}}
+window.addEventListener('scroll',updateNavigation,{passive:true});updateNavigation();
+document.querySelectorAll('.mobile-contents a').forEach(link=>link.addEventListener('click',()=>{document.querySelector('.mobile-contents').open=false;}));
+const recordButtons=[...document.querySelectorAll('[data-record]')];
+const recordPanels=[...document.querySelectorAll('[data-record-panel]')];
+function showRecord(record){
+  recordButtons.forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.record===record)));
+  recordPanels.forEach(panel=>panel.hidden=panel.dataset.recordPanel!==record);
+}
+recordButtons.forEach(button=>button.addEventListener('click',()=>showRecord(button.dataset.record)));
+showRecord('case');
+document.querySelectorAll('[data-switcher]').forEach(controls=>{
+  const group=controls.dataset.switcher;
+  const buttons=[...controls.querySelectorAll('button')];
+  const panes=[...document.querySelectorAll('[data-group="'+group+'"]')];
+  const show=value=>{buttons.forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.value===value)));panes.forEach(pane=>pane.hidden=pane.dataset.pane!==value);};
+  controls.hidden=false;
+  show(buttons[0].dataset.value);
+  buttons.forEach(button=>button.addEventListener('click',()=>show(button.dataset.value)));
+});
+document.querySelectorAll('[data-open-source]').forEach(button=>{
+  const details=document.getElementById(button.dataset.openSource);
+  button.addEventListener('click',()=>{details.open=!details.open;button.setAttribute('aria-expanded',String(details.open));});
+  details.addEventListener('toggle',()=>button.setAttribute('aria-expanded',String(details.open)));
+});
+</script>
+</body></html>
