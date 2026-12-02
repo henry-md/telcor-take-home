@@ -1,6 +1,6 @@
 # Telcor take-home
 
-A chat built with Next.js, TypeScript, Tailwind CSS, Prisma, PostgreSQL, and the OpenAI Responses API. There is no sign-in.
+An appeal-letter workspace built with Next.js, TypeScript, Tailwind CSS, Prisma, PostgreSQL, and the Vercel AI SDK. It includes case chat using the OpenAI Responses API. There is no sign-in.
 
 [Open the app](https://telcor-take-home-production.up.railway.app) · [Railway project](https://railway.com/project/0d71fe52-4731-42d8-a0ee-3b5f70e21aa0)
 
@@ -14,7 +14,7 @@ pnpm db:generate
 pnpm dev
 ```
 
-Open http://localhost:7535. `OPENAI_MODEL` defaults to `gpt-4.1-mini`.
+Open http://localhost:7535. `OPENAI_ANALYSIS_MODEL` defaults to `gpt-6.2-sol`; `OPENAI_MODEL` controls chat and defaults to `gpt-4.1-mini`.
 
 For a fresh checkout, copy `.env.example` to `.env.local` and set `DATABASE_URL` to this project's Railway PostgreSQL public URL and `OPENAI_API_KEY` to the app's key. Keep the database's TLS CA certificate outside Git. The deployed app uses the private connection URL for the same database.
 
@@ -41,17 +41,33 @@ Local development runs with `pnpm dev`.
 
 ## Behavior
 
-Messages are stored in PostgreSQL. A user message and its complete reply are saved together after generation and any tool calls finish. Retrying a completed request returns the saved exchange without simulating another stream. Interrupted responses stay visibly incomplete and leave the draft available to resend.
+The Cases panel selects the working case. The initial Maria L. Santos case loads the synthetic packet from `data/synthetic/`. Documents are generic JSON, Markdown, or text records; their filenames and categories are not required input slots. Upload sources in **Sources**. Replacing a source creates a new immutable document. Removing a source makes it inactive; historical citations still open the original document.
+
+**Analyze** reads the selected case and produces a cited Policy, supported PolicyPaths, and a letter. **Reanalyze** reuses the saved Policy, archives prior edits when needed, and replaces the letter while preserving wording whose facts and policy reasoning remain valid. Use **Rebuild policy and reanalyze** when the policy interpretation or source needs replacing. Uploading documents and autosaving never start analysis.
+
+Analysis continues while you switch cases or review panels. Other cases stay editable; the case being analyzed remains available to read. Dismissible notifications appear at the bottom right when analysis starts and stops. Completion shows elapsed time as minutes and seconds. Click a notification to open that case's analysis; finishing never switches cases automatically. Dismissing a running notice does not cancel the request.
+
+The circular arrows beside Analyze reseed every case, clearing analyses, policies, letters, history, and all chats while keeping the cases and source documents. Analyze then creates the first analysis. Reseeding is available after running analyses finish.
+
+The working letter saves every second while changed. In **Preview**, each citation opens and highlights the supporting passage in **Sources**. **Archive version** creates a separate immutable checkpoint. **History** opens the exact saved letter with its original citations; **Restore** brings it back into the working editor. The **Download letter** icon exports Markdown with the cited source excerpts as footnotes.
+
+Each history entry can be renamed or deleted. Names change only the label. Deletion removes the entry and reclaims analyses, policy trees, and inactive sources once nothing still uses them. The working draft and its approval remain intact.
+
+Policies own policy citations and are reused across runs. Runs own case-evidence citations and reference immutable source documents. Archives share those records through their originating run. TypeScript types and Zod schemas validate nested Policy and PolicyPath JSON before storage. See [DESIGN.md](DESIGN.md) for the full model.
+
+The case chat receives the selected case's documents, assessment, and working letter as context. Chat does not modify the saved analysis or letter. A user message and its complete reply are saved together after generation and any tool calls finish. Retrying a completed request returns the saved exchange. Interrupted responses stay visibly incomplete and leave the message available to resend.
 
 The browser refreshes history every five seconds and when the window regains focus. The latest 50 messages provide model context; older messages remain in the chat history.
 
-**Delete chat** opens a confirmation dialog before permanently clearing the conversation. Replies that were already streaming when the chat was deleted cannot save themselves back into the cleared history.
+**Delete chat** opens a confirmation dialog before clearing that case's conversation. It leaves documents, analysis, drafts, and other conversations intact. Replies already streaming when the conversation is deleted cannot save themselves back into its history.
 
 ## Streaming and tools
 
 OpenAI Responses API text and refusal deltas are forwarded immediately as newline-delimited JSON over one HTTP response. The browser renders each update as it arrives. There is no typewriter animation or replay of a fully generated answer.
 
-Click **Try tool demo** in an empty chat, then send the filled prompt, or ask the assistant to run the demo tool. The model calls `demo_tool`, a server function that returns a confirmation and the current server time. Its card appears inline with the streamed text and is preserved after reload. The model may call the tool before producing any text; the card shows its progress during that time.
+Analysis uses the Vercel AI SDK with three source tools. `readAllDocuments` returns the full original documents in the case's analysis snapshot, including any retained sources for the reused Policy. `searchCaseEvidence` and `readSourcePassage` return original passages and nearby text from the same document. All three provide application-issued citation anchors. Each neighboring passage keeps its own anchor, so context does not widen a cited excerpt. Citation bodies are copied from source text, not generated by the model. The server validates source references, complete affirmative rule branches, and the separation between policy and case-evidence citations before saving a completed run and its letter. One bounded correction can address rejected model references; failed or cancelled analysis preserves the working letter.
+
+Analysis orchestration, prompts, source tools, and validation live in `src/lib/appeal-run.ts`, `appeal-prompt.ts`, `appeal-tools.ts`, and `appeal-validation.ts`. Persistence and the case API use `appeal-store.ts` and `src/app/api/cases/`.
 
 Model orchestration lives in `src/lib/chat-run.ts`, tool definitions and execution in `src/lib/chat-tools.ts`, and the browser transport in `src/lib/chat-api.ts`. The same response stays open across model/tool/model rounds. Adding a tool means adding its definition, executor, and public result formatter; the streaming transport stays the same.
 
@@ -65,3 +81,11 @@ pnpm lint
 pnpm typecheck
 pnpm build
 ```
+
+Run the optional model evaluations with:
+
+```sh
+pnpm eval:appeal --live --case all --output work/appeal-eval.json
+```
+
+These use the original packet and variants with missing or conflicting receptor results. They check policy logic, source citations, and preservation of valid author wording without accessing the database. They make provider calls only when `--live` is supplied.

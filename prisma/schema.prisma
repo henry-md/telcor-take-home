@@ -19,9 +19,142 @@ model Message {
   requestId     String?  @unique
   createdAt     DateTime @default(now())
   responseItems Json?
+  caseId        String?
+  case          Case?    @relation(fields: [caseId], references: [id], onDelete: Restrict)
+
+  @@index([caseId, id])
 }
 
 model ChatState {
   id      Int @id
   version Int @default(0)
+}
+
+enum AppealAssessment {
+  supported
+  not_supported
+  unclear
+}
+
+enum ArchiveKind {
+  generated
+  manual
+  pre_reanalysis
+  approved
+  information_request
+}
+
+enum AppealOutputType {
+  appeal
+  information_request
+}
+
+model Case {
+  id              String            @id @default(uuid())
+  title           String
+  currentPolicyId String?
+  latestRunId     String?
+  chatVersion     Int               @default(0)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  currentPolicy   Policy?           @relation("CurrentPolicy", fields: [currentPolicyId], references: [id], onDelete: Restrict)
+  latestRun       Run?              @relation("LatestRun", fields: [latestRunId], references: [id], onDelete: Restrict)
+  documents       Document[]
+  runs            Run[]             @relation("CaseRuns")
+  draft           Draft?
+  versions        ArchivedVersion[]
+  messages        Message[]
+}
+
+model Document {
+  id           String     @id @default(uuid())
+  caseId       String
+  name         String
+  format       String
+  content      String
+  contentHash  String
+  provenance   String
+  active       Boolean    @default(true)
+  replacesId   String?
+  createdAt    DateTime   @default(now())
+  case         Case       @relation(fields: [caseId], references: [id], onDelete: Restrict)
+  replaces     Document?  @relation("DocumentReplacement", fields: [replacesId], references: [id], onDelete: Restrict)
+  replacements Document[] @relation("DocumentReplacement")
+  policies     Policy[]   @relation("PolicySources")
+  runs         Run[]      @relation("RunSources")
+
+  @@index([caseId, active])
+}
+
+model Policy {
+  id            String     @id @default(uuid())
+  scope         String
+  summary       String?
+  tree          Json
+  citationIds   Json
+  citations     Json
+  model         String
+  promptVersion String
+  createdAt     DateTime   @default(now())
+  documents     Document[] @relation("PolicySources")
+  runs          Run[]
+  currentFor    Case[]     @relation("CurrentPolicy")
+}
+
+model Run {
+  id             String            @id @default(uuid())
+  caseId         String
+  requestId      String            @unique
+  policyId       String?
+  previousRunId  String?
+  inputVersionId String?
+  policyPaths    Json
+  citations      Json
+  assessment     AppealAssessment
+  outputType     AppealOutputType  @default(appeal)
+  summary        String
+  model          String
+  promptVersion  String
+  createdAt      DateTime          @default(now())
+  case           Case              @relation("CaseRuns", fields: [caseId], references: [id], onDelete: Restrict)
+  policy         Policy?           @relation(fields: [policyId], references: [id], onDelete: Restrict)
+  previousRun    Run?              @relation("PreviousRun", fields: [previousRunId], references: [id], onDelete: Restrict)
+  subsequentRuns Run[]             @relation("PreviousRun")
+  inputVersion   ArchivedVersion?  @relation("RunInput", fields: [inputVersionId], references: [id], onDelete: Restrict)
+  documents      Document[]        @relation("RunSources")
+  latestFor      Case[]            @relation("LatestRun")
+  drafts         Draft[]           @relation("DraftRun")
+  versions       ArchivedVersion[] @relation("VersionRun")
+
+  @@index([caseId, createdAt])
+}
+
+model Draft {
+  caseId            String           @id
+  body              String           @default("")
+  runId             String?
+  revision          Int              @default(0)
+  approvedVersionId String?
+  updatedAt         DateTime         @updatedAt
+  case              Case             @relation(fields: [caseId], references: [id], onDelete: Restrict)
+  run               Run?             @relation("DraftRun", fields: [runId], references: [id], onDelete: Restrict)
+  approvedVersion   ArchivedVersion? @relation("DraftApproval", fields: [approvedVersionId], references: [id], onDelete: Restrict)
+}
+
+model ArchivedVersion {
+  id             String      @id @default(uuid())
+  caseId         String
+  name           String?
+  deletedAt      DateTime?
+  body           String
+  runId          String?
+  kind           ArchiveKind
+  createdAt      DateTime    @default(now())
+  approvedAt     DateTime?
+  case           Case        @relation(fields: [caseId], references: [id], onDelete: Restrict)
+  run            Run?        @relation("VersionRun", fields: [runId], references: [id], onDelete: Restrict)
+  inputForRuns   Run[]       @relation("RunInput")
+  approvedDrafts Draft[]     @relation("DraftApproval")
+
+  @@index([caseId, createdAt])
 }

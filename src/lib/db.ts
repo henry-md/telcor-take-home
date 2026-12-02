@@ -12,9 +12,10 @@ const connection = {
   max: 5,
   connectionTimeoutMillis: 10_000,
 };
+const transactionOptions = { maxWait: 10_000, timeout: 30_000 };
 
 function createDatabase() {
-  return new PrismaClient({ adapter: new PrismaPg(connection) });
+  return new PrismaClient({ adapter: new PrismaPg(connection), transactionOptions });
 }
 
 function developmentClient() {
@@ -23,7 +24,7 @@ function developmentClient() {
   delete globalForPrisma.prisma;
   // Regeneration exports a new constructor containing the complete generated schema.
   // Plain application edits keep that constructor and reuse the connection pool.
-  return developmentDatabase(cache, [PrismaClient, PrismaPg, JSON.stringify(connection)], createDatabase);
+  return developmentDatabase(cache, [PrismaClient, PrismaPg, JSON.stringify(connection), JSON.stringify(transactionOptions)], createDatabase);
 }
 
 export const db = process.env.NODE_ENV === "production" ? createDatabase() : developmentClient();
