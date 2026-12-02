@@ -13,9 +13,10 @@ enum Role {
 }
 
 model Message {
-  id        Int      @id @default(autoincrement())
-  role      Role
-  content   String
-  requestId String?  @unique
-  createdAt DateTime @default(now())
+  id            Int      @id @default(autoincrement())
+  role          Role
+  content       String
+  requestId     String?  @unique
+  createdAt     DateTime @default(now())
+  responseItems Json?
 }

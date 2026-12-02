@@ -1,0 +1,206 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { runChat, transcriptParts, transcriptText } from "../src/lib/chat-run.ts";
+
+const text = (id, value) => ({
+  type: "message", id, role: "assistant", status: "completed",
+  content: [{ type: "output_text", text: value, annotations: [] }],
+});
+const delta = (id, value, type = "response.output_text.delta") => ({ type, item_id: id, content_index: 0, delta: value });
+const completed = (output) => ({ type: "response.completed", response: { id: "response", status: "completed", output } });
+const toolCall = (id = "call_demo") => ({ type: "function_call", id: `function_${id}`, call_id: id, name: "demo_tool", arguments: "{}", status: "completed" });
+
+function fakeClient(rounds) {
+  const calls = [];
+  const streams = [];
+  return {
+    calls, streams,
+    responses: {
+      async create(params, options) {
+        const index = calls.length;
+        calls.push({ params: structuredClone(params), signal: options.signal });
+        const events = rounds[index];
+        assert(events, `Unexpected model round ${index}`);
+        const stream = events();
+        stream.controller = new AbortController();
+        streams.push(stream);
+        return stream;
+      },
+    },
+  };
+}
+
+test("yields provider deltas before the model can complete", async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const client = fakeClient([async function* () {
+    yield delta("answer", "Early ");
+    await gate;
+    yield delta("answer", "later");
+    yield completed([text("answer", "Early later")]);
+  }]);
+  const run = runChat([{ role: "user", content: "Hello" }], { client });
+  assert.deepEqual((await run.next()).value, { type: "text_delta", id: "answer:0", delta: "Early " });
+  let secondReceived = false;
+  const second = run.next().then((value) => { secondReceived = true; return value; });
+  await Promise.resolve();
+  assert.equal(secondReceived, false);
+  release();
+  assert.equal((await second).value.delta, "later");
+  assert.equal((await run.next()).value.type, "result");
+  assert.equal((await run.next()).done, true);
+  assert.equal(client.calls[0].params.stream, true);
+});
+
+test("streams before and after a real tool execution in one iterable", async () => {
+  const reasoning = { type: "reasoning", id: "reasoning", summary: [], encrypted_content: "opaque-test-value" };
+  const call = toolCall();
+  const first = text("intro", "Checking the demo.");
+  first.created_by = "server-only-provenance";
+  const client = fakeClient([
+    async function* () {
+      yield delta("intro", "Checking the demo.");
+      yield { type: "response.function_call_arguments.delta", delta: "{", item_id: call.id };
+      yield completed([reasoning, first, call]);
+    },
+    async function* () {
+      yield delta("answer", "It ");
+      yield delta("answer", "worked.");
+      yield completed([text("answer", "It worked.")]);
+    },
+  ]);
+  const events = [];
+  for await (const event of runChat([{ role: "user", content: "Test the demo tool" }], { client, requestId: "request" })) events.push(event);
+  assert.deepEqual(events.map((event) => event.type), ["text_delta", "tool", "tool", "text_delta", "text_delta", "result"]);
+  assert.equal(events[1].part.status, "running");
+  assert.equal(events[2].part.status, "completed");
+  assert.equal(events[2].part.id, call.call_id);
+  assert.match(events[2].part.result, /The demo tool ran successfully\.\nServer time: \d{4}-/);
+  const nextInput = client.calls[1].params.input;
+  assert.equal(nextInput[1].type, "reasoning");
+  assert.equal(nextInput[1].encrypted_content, reasoning.encrypted_content);
+  assert.equal("created_by" in nextInput[2], false);
+  assert.equal(nextInput[3].call_id, call.call_id);
+  assert.equal(nextInput[4].type, "function_call_output");
+  assert.equal(nextInput[4].call_id, call.call_id);
+  assert.equal(client.calls[0].params.input.length, 1);
+  const items = events.at(-1).items;
+  const parts = transcriptParts(items);
+  assert.deepEqual(parts.map((part) => part.type), ["text", "tool", "text"]);
+  assert.equal(parts[0].id, "intro:0");
+  assert.equal(parts[1].status, "completed");
+  assert.equal(parts[2].id, "answer:0");
+  assert.equal(transcriptText(items), "Checking the demo.\n\nIt worked.");
+  assert.equal(JSON.stringify(parts).includes(reasoning.encrypted_content), false);
+  assert.deepEqual(client.calls[0].params.include, ["reasoning.encrypted_content"]);
+});
+
+test("streams refusals and keeps them in the public transcript", async () => {
+  const refusal = { type: "message", id: "refusal", role: "assistant", status: "completed", content: [{ type: "refusal", refusal: "I cannot help." }] };
+  const client = fakeClient([async function* () {
+    yield delta("refusal", "I cannot ", "response.refusal.delta");
+    yield delta("refusal", "help.", "response.refusal.delta");
+    yield completed([refusal]);
+  }]);
+  const events = [];
+  for await (const event of runChat([], { client })) events.push(event);
+  assert.deepEqual(events.slice(0, 2).map((event) => event.delta), ["I cannot ", "help."]);
+  assert.equal(transcriptText(events.at(-1).items), "I cannot help.");
+});
+
+test("a tool announced before text keeps its place through completion and reload", async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const call = toolCall();
+  const client = fakeClient([
+    async function* () {
+      yield { type: "response.output_item.added", output_index: 0, item: { ...call, arguments: "", status: "in_progress" } };
+      yield delta("intro", "I am preparing the tool.");
+      await gate;
+      yield completed([call, text("intro", "I am preparing the tool.")]);
+    },
+    async function* () {
+      yield delta("answer", "The tool finished.");
+      yield completed([text("answer", "The tool finished.")]);
+    },
+  ]);
+  const run = runChat([], { client });
+  const events = [(await run.next()).value, (await run.next()).value];
+  assert.equal(events[0].type, "tool");
+  assert.equal(events[0].part.status, "preparing");
+  assert.equal(events[0].part.id, call.call_id);
+  assert.equal(events[1].type, "text_delta");
+  assert.equal(client.calls.length, 1);
+  let resumed = false;
+  const waiting = run.next().then((event) => { resumed = true; return event; });
+  await Promise.resolve();
+  assert.equal(resumed, false);
+  release();
+  events.push((await waiting).value);
+  for await (const event of run) events.push(event);
+  const firstSeenIds = [...new Set(events.flatMap((event) => event.type === "tool" ? [event.part.id] : event.type === "text_delta" ? [event.id] : []))];
+  const savedIds = transcriptParts(events.at(-1).items).map((part) => part.id);
+  assert.deepEqual(firstSeenIds, [call.call_id, "intro:0", "answer:0"]);
+  assert.deepEqual(savedIds, firstSeenIds);
+  assert.deepEqual(events.filter((event) => event.type === "tool").map((event) => event.part.status), ["preparing", "running", "completed"]);
+});
+
+test("never replays completed output as synthetic text deltas", async () => {
+  const client = fakeClient([async function* () { yield completed([text("answer", "Already complete")]); }]);
+  const events = [];
+  for await (const event of runChat([], { client })) events.push(event);
+  assert.deepEqual(events.map((event) => event.type), ["result"]);
+});
+
+test("an abrupt upstream EOF cannot become a completed answer", async () => {
+  const client = fakeClient([async function* () { yield delta("answer", "Partial"); }]);
+  const run = runChat([], { client });
+  assert.equal((await run.next()).value.delta, "Partial");
+  await assert.rejects(run.next(), /response was interrupted/);
+  assert.equal(client.streams[0].controller.signal.aborted, true);
+});
+
+test("incomplete and failed provider responses cannot become completed answers", async () => {
+  for (const type of ["response.incomplete", "response.failed", "error"]) {
+    const client = fakeClient([async function* () { yield { type }; }]);
+    await assert.rejects(runChat([], { client }).next(), /interrupted|couldn't finish/);
+    assert.equal(client.streams[0].controller.signal.aborted, true);
+  }
+});
+
+test("forwards caller aborts and cancels a partially consumed upstream stream", async () => {
+  const controller = new AbortController();
+  const client = fakeClient([async function* () {
+    yield delta("answer", "First");
+    yield delta("answer", "Second");
+  }]);
+  const run = runChat([], { client, signal: controller.signal });
+  await run.next();
+  assert.equal(client.calls[0].signal, controller.signal);
+  controller.abort();
+  await assert.rejects(run.next(), { name: "AbortError" });
+  assert.equal(client.streams[0].controller.signal.aborted, true);
+
+  const secondClient = fakeClient([async function* () { yield delta("answer", "First"); }]);
+  const second = runChat([], { client: secondClient });
+  await second.next();
+  await second.return();
+  assert.equal(secondClient.streams[0].controller.signal.aborted, true);
+});
+
+test("invalid tool calls produce a failed card and stop the run", async () => {
+  const call = { ...toolCall(), arguments: '{"unexpected":true}' };
+  const client = fakeClient([async function* () { yield completed([call]); }]);
+  const run = runChat([], { client });
+  assert.equal((await run.next()).value.part.status, "running");
+  assert.equal((await run.next()).value.part.status, "error");
+  await assert.rejects(run.next(), /tool couldn't complete/);
+});
+
+test("bounds the number of streamed tool rounds", async () => {
+  const client = fakeClient(Array.from({ length: 8 }, (_, i) => async function* () { yield completed([toolCall(`call_${i}`)]); }));
+  const events = [];
+  await assert.rejects(async () => { for await (const event of runChat([], { client })) events.push(event); }, /tool-call limit/);
+  assert.equal(client.calls.length, 8);
+  assert.equal(events.filter((event) => event.type === "tool" && event.part.status === "completed").length, 7);
+});

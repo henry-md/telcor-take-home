@@ -1,20 +1,30 @@
 import OpenAI from "openai";
+import type { ResponseInputItem } from "openai/resources/responses/responses";
 import { db } from "@/lib/db";
 import { Prisma } from "@/generated/prisma/client";
-import { assistantText } from "@/lib/openai-response";
+import { ChatRunError, runChat, transcriptParts, transcriptText } from "@/lib/chat-run";
+import type { ChatEvent, Message } from "@/lib/chat-types";
 
 export const dynamic = "force-dynamic";
 
-const select = { id: true, role: true, content: true, createdAt: true } as const;
+const select = {
+  id: true, role: true, content: true, createdAt: true, responseItems: true,
+} as const;
 
-async function messagesResponse() {
-  const messages = await db.message.findMany({ orderBy: { id: "asc" }, select });
-  return Response.json({ messages }, { headers: { "Cache-Control": "no-store" } });
+async function history(): Promise<Message[]> {
+  const rows = await db.message.findMany({ orderBy: { id: "asc" }, select });
+  return rows.map(({ responseItems, ...message }) => ({
+    ...message,
+    createdAt: message.createdAt.toISOString(),
+    ...(Array.isArray(responseItems)
+      ? { parts: transcriptParts(responseItems as unknown as ResponseInputItem[]) }
+      : {}),
+  }));
 }
 
 export async function GET() {
   try {
-    return await messagesResponse();
+    return Response.json({ messages: await history() }, { headers: { "Cache-Control": "no-store" } });
   } catch {
     return Response.json({ error: "Couldn't load messages. Please try again." }, { status: 503 });
   }
@@ -36,48 +46,100 @@ export async function POST(request: Request) {
     return Response.json({ error: "Enter a message of up to 10,000 characters." }, { status: 400 });
   }
 
-  try {
-    const existing = await db.message.findUnique({ where: { requestId } });
-    if (existing) return await messagesResponse();
+  const abort = new AbortController();
+  const onAbort = () => abort.abort();
+  request.signal.addEventListener("abort", onAbort, { once: true });
+  if (request.signal.aborted) abort.abort();
 
-    if (!process.env.OPENAI_API_KEY) {
-      return Response.json({ error: "Chat is not configured yet." }, { status: 503 });
-    }
+  const encoder = new TextEncoder();
+  let closed = false;
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const emit = (event: ChatEvent) => {
+        if (!closed) controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+      };
+      // Empty records keep the connection alive during tool work; they add no UI text.
+      heartbeat = setInterval(() => {
+        if (!closed) controller.enqueue(encoder.encode("\n"));
+      }, 15_000);
 
-    const recent = await db.message.findMany({ orderBy: { id: "desc" }, take: 50, select });
-    const client = new OpenAI({ timeout: 60_000, maxRetries: 1 });
-    const response = await client.responses.create({
-      model: process.env.OPENAI_MODEL || "gpt-4.1-mini",
-      instructions: "You are a helpful assistant. Keep answers clear and concise.",
-      input: [
-        ...recent.reverse().map(({ role, content }) => ({ role, content })),
-        { role: "user", content: content.trim() },
-      ],
-      max_output_tokens: 2048,
-      store: false,
-    });
+      void (async () => {
+        try {
+          abort.signal.throwIfAborted();
+          const existing = await db.message.findUnique({ where: { requestId } });
+          if (existing) {
+            // A completed retry returns saved history directly, never simulated deltas.
+            emit({ type: "done", messages: await history() });
+            return;
+          }
+          if (!process.env.OPENAI_API_KEY) {
+            emit({ type: "error", error: "Chat is not configured yet." });
+            return;
+          }
 
-    const answer = assistantText(response);
-    if (!answer) throw new Error("Empty response");
+          const recent = await db.message.findMany({ orderBy: { id: "desc" }, take: 50, select });
+          const input: ResponseInputItem[] = recent.reverse().flatMap((message): ResponseInputItem[] =>
+            message.role === "assistant" && Array.isArray(message.responseItems)
+              ? message.responseItems as unknown as ResponseInputItem[]
+              : [{ role: message.role, content: message.content }],
+          );
+          input.push({ role: "user", content: content.trim() });
 
-    // Save each exchange together so a failed request can be retried safely.
-    await db.$transaction(async (transaction) => {
-      // Keep simultaneous exchanges adjacent in the shared history.
-      await transaction.$queryRaw`SELECT pg_advisory_xact_lock(1)::text`;
-      await transaction.message.create({ data: { role: "user", content: content.trim(), requestId } });
-      await transaction.message.create({ data: { role: "assistant", content: answer } });
-    });
-    return await messagesResponse();
-  } catch (error) {
-    // A retried request may already have been saved by the original request.
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-      return await messagesResponse();
-    }
-    const status = error instanceof OpenAI.APIError ? error.status : undefined;
-    console.error("Chat request failed", { status });
-    return Response.json(
-      { error: status === 429 ? "Chat is busy. Please try again in a moment." : "Couldn't send your message. Please try again." },
-      { status: 503 },
-    );
-  }
+          let result: ResponseInputItem[] | undefined;
+          for await (const event of runChat(input, { signal: abort.signal, requestId })) {
+            if (event.type === "result") result = event.items;
+            else emit(event);
+          }
+          abort.signal.throwIfAborted();
+          if (!result || !transcriptParts(result).length) throw new ChatRunError("The response was interrupted. Please try again.");
+
+          const answer = transcriptText(result);
+          const responseItems = JSON.parse(JSON.stringify(result)) as Prisma.InputJsonValue;
+          try {
+            await db.$transaction(async (transaction) => {
+              await transaction.$queryRaw`SELECT pg_advisory_xact_lock(1)::text`;
+              await transaction.message.create({ data: { role: "user", content: content.trim(), requestId } });
+              await transaction.message.create({ data: { role: "assistant", content: answer, responseItems } });
+            });
+          } catch (error) {
+            if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) throw error;
+          }
+          emit({ type: "done", messages: await history() });
+        } catch (error) {
+          if (!abort.signal.aborted) {
+            const status = error instanceof OpenAI.APIError ? error.status : undefined;
+            console.error("Chat stream failed", { status });
+            emit({
+              type: "error",
+              error: error instanceof ChatRunError ? error.message
+                : status === 429 ? "Chat is busy. Please try again in a moment."
+                : "Couldn't complete the response. Please try again.",
+            });
+          }
+        } finally {
+          clearInterval(heartbeat);
+          request.signal.removeEventListener("abort", onAbort);
+          if (!closed) {
+            closed = true;
+            controller.close();
+          }
+        }
+      })();
+    },
+    cancel() {
+      closed = true;
+      clearInterval(heartbeat);
+      request.signal.removeEventListener("abort", onAbort);
+      abort.abort();
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "application/x-ndjson; charset=utf-8",
+      "Cache-Control": "no-store, no-transform",
+      "X-Accel-Buffering": "no",
+    },
+  });
 }

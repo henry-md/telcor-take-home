@@ -41,9 +41,19 @@ Local development runs with `pnpm dev`.
 
 ## Behavior
 
-Messages are stored in PostgreSQL. A user message and its reply are saved together after a successful API response. Retrying the same request does not duplicate the saved exchange. Failed requests leave the draft available to resend.
+Messages are stored in PostgreSQL. A user message and its complete reply are saved together after generation and any tool calls finish. Retrying a completed request returns the saved exchange without simulating another stream. Interrupted responses stay visibly incomplete and leave the draft available to resend.
 
-The browser refreshes shared history every five seconds and when the window regains focus. The latest 50 messages provide model context; older messages remain in the chat history. Responses are displayed as plain text.
+The browser refreshes shared history every five seconds and when the window regains focus. The latest 50 messages provide model context; older messages remain in the chat history. Other visitors see completed exchanges through this shared history.
+
+## Streaming and tools
+
+OpenAI Responses API text and refusal deltas are forwarded immediately as newline-delimited JSON over one HTTP response. The browser renders each update as it arrives. There is no typewriter animation or replay of a fully generated answer.
+
+Click **Try tool demo** in an empty chat, then send the filled prompt, or ask the assistant to run the demo tool. The model calls `demo_tool`, a server function that returns a confirmation and the current server time. Its card appears inline with the streamed text and is preserved after reload. The model may call the tool before producing any text; the card shows its progress during that time.
+
+Model orchestration lives in `src/lib/chat-run.ts`, tool definitions and execution in `src/lib/chat-tools.ts`, and the browser transport in `src/lib/chat-api.ts`. The same response stays open across model/tool/model rounds. Adding a tool means adding its definition, executor, and public result formatter; the streaming transport stays the same.
+
+Ordered model output and tool results are saved server-side so later turns retain tool context. Reasoning and raw tool arguments are excluded from public chat history. Only public text and tool cards are sent to the browser. Tool handlers receive the request and call IDs for any future side-effect deduplication; the demo tool has no external side effects.
 
 ## Checks
 

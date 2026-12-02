@@ -1,7 +1,21 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { requestMessages, type Message } from "@/lib/chat-api";
+import { ChatParts } from "@/components/chat-parts";
+import { requestMessages, streamMessage } from "@/lib/chat-api";
+import type { ChatPart, ChatUpdate, Message } from "@/lib/chat-types";
+
+type Preview = { user: string; parts: ChatPart[]; incomplete: boolean };
+
+function updatedParts(parts: ChatPart[], update: Exclude<ChatUpdate, { type: "status" }>): ChatPart[] {
+  const id = update.type === "tool" ? update.part.id : update.id;
+  const index = parts.findIndex((part) => part.id === id);
+  const previous = parts[index];
+  const next: ChatPart = update.type === "tool"
+    ? update.part
+    : { type: "text", id, text: (previous?.type === "text" ? previous.text : "") + update.delta };
+  return index === -1 ? [...parts, next] : parts.map((part, i) => i === index ? next : part);
+}
 
 export default function Home() {
   const [messages, setMessages] = useState<Message[]>([]);
@@ -10,6 +24,8 @@ export default function Home() {
   const [historyError, setHistoryError] = useState("");
   const [sendError, setSendError] = useState("");
   const [pending, setPending] = useState<string | null>(null);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [streamStatus, setStreamStatus] = useState("Thinking…");
   const [refresh, setRefresh] = useState(0);
   const sending = useRef(false);
   const revision = useRef(0);
@@ -17,6 +33,9 @@ export default function Home() {
   const scrollArea = useRef<HTMLDivElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const request = useRef<{ content: string; id: string } | null>(null);
+  const activeSend = useRef<AbortController | null>(null);
+
+  useEffect(() => () => activeSend.current?.abort(), []);
 
   useEffect(() => {
     let active = true;
@@ -30,7 +49,6 @@ export default function Home() {
 
       try {
         const history = await requestMessages({ signal: controller.signal });
-
         if (active && startedAt === revision.current && !sending.current) {
           setMessages(history);
           setHistoryError("");
@@ -38,9 +56,7 @@ export default function Home() {
         }
       } catch (error) {
         if (active && !controller.signal.aborted && startedAt === revision.current) {
-          setHistoryError(
-            error instanceof Error ? error.message : "Could not load messages.",
-          );
+          setHistoryError(error instanceof Error ? error.message : "Couldn't load messages. Please try again.");
           setLoading(false);
         }
       } finally {
@@ -51,7 +67,6 @@ export default function Home() {
     void loadMessages();
     const interval = window.setInterval(loadMessages, 5000);
     window.addEventListener("focus", loadMessages);
-
     return () => {
       active = false;
       controller.abort();
@@ -62,47 +77,66 @@ export default function Home() {
 
   useEffect(() => {
     const element = scrollArea.current;
-    if (element && nearBottom.current) {
-      element.scrollTop = element.scrollHeight;
-    }
-  }, [messages, pending]);
+    if (element && nearBottom.current) element.scrollTop = element.scrollHeight;
+  }, [messages, pending, preview, streamStatus]);
+
+  // A dropped acknowledgement can leave a saved reply visible on the next poll.
+  const visiblePreview = preview?.incomplete && messages.some((message) =>
+    message.parts?.some((part) => preview.parts.some((draftPart) => draftPart.id === part.id)),
+  ) ? null : preview;
 
   async function sendMessage() {
     const content = draft.trim();
     if (!content || sending.current || loading || historyError) return;
+    if (request.current?.content !== content) request.current = { content, id: crypto.randomUUID() };
 
-    if (request.current?.content !== content) {
-      request.current = { content, id: crypto.randomUUID() };
-    }
-
+    const controller = new AbortController();
+    activeSend.current = controller;
     sending.current = true;
     revision.current += 1;
     nearBottom.current = true;
     setPending(content);
+    setPreview({ user: content, parts: [], incomplete: false });
     setDraft("");
     setSendError("");
+    setStreamStatus("Thinking…");
 
     try {
-      const history = await requestMessages({
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content, requestId: request.current.id }),
-      });
+      const history = await streamMessage({ content, requestId: request.current.id }, (update) => {
+        if (controller.signal.aborted) return;
+        if (update.type === "status") {
+          setStreamStatus(update.message);
+        } else {
+          setPreview((current) => current ? { ...current, parts: updatedParts(current.parts, update) } : current);
+          setStreamStatus(update.type === "tool" && (update.part.status === "preparing" || update.part.status === "running")
+            ? `${update.part.status === "preparing" ? "Preparing" : "Running"} ${update.part.name.toLowerCase()}…`
+            : "Responding…");
+        }
+      }, controller.signal);
+      if (controller.signal.aborted) return;
       setMessages(history);
+      setPreview(null);
       setHistoryError("");
       request.current = null;
     } catch (error) {
+      if (controller.signal.aborted) return;
       setDraft(content);
-      setSendError(
-        error instanceof Error
-          ? error.message
-          : "Could not send your message. Try again.",
-      );
+      setPreview((current) => current?.parts.length ? { ...current, incomplete: true } : null);
+      setSendError(error instanceof Error ? error.message : "Couldn't send your message. Please try again.");
     } finally {
       sending.current = false;
-      setPending(null);
-      window.requestAnimationFrame(() => textarea.current?.focus());
+      activeSend.current = null;
+      if (!controller.signal.aborted) {
+        setPending(null);
+        window.requestAnimationFrame(() => textarea.current?.focus());
+      }
     }
+  }
+
+  function editDraft(content: string) {
+    setDraft(content);
+    setSendError("");
+    setPreview((current) => current?.incomplete ? null : current);
   }
 
   return (
@@ -117,8 +151,7 @@ export default function Home() {
         className="min-h-0 flex-1 overflow-y-auto py-8"
         onScroll={(event) => {
           const element = event.currentTarget;
-          nearBottom.current =
-            element.scrollHeight - element.scrollTop - element.clientHeight < 100;
+          nearBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 100;
         }}
         role="log"
         aria-label="Conversation"
@@ -127,12 +160,18 @@ export default function Home() {
       >
         {loading ? (
           <p className="text-sm text-zinc-500">Loading messages…</p>
-        ) : messages.length === 0 && !pending && !historyError ? (
+        ) : messages.length === 0 && !visiblePreview && !historyError ? (
           <div className="pt-10">
             <h2 className="text-lg font-medium">Start a conversation</h2>
             <p className="mt-2 text-sm leading-6 text-zinc-500">
               Messages are saved and visible to everyone who opens this page.
             </p>
+            <button type="button" className="mt-3 text-sm underline underline-offset-4" onClick={() => {
+              editDraft("Run the demo tool, then briefly explain what it returned.");
+              textarea.current?.focus();
+            }}>
+              Try tool demo
+            </button>
           </div>
         ) : null}
 
@@ -141,37 +180,35 @@ export default function Home() {
             <article
               key={message.id}
               aria-label={`${message.role === "user" ? "User" : "Assistant"} message`}
-              className={
-                message.role === "user"
-                  ? "ml-auto w-fit max-w-[90%] rounded-lg bg-zinc-100 px-4 py-3"
-                  : "pr-2"
-              }
+              className={message.role === "user"
+                ? "ml-auto w-fit max-w-[90%] rounded-lg bg-zinc-100 px-4 py-3"
+                : "pr-2"}
             >
-              <p className="mb-1 text-sm font-medium text-zinc-500">
-                {message.role === "user" ? "User" : "Assistant"}
-              </p>
-              <p className="text-base leading-7 whitespace-pre-wrap [overflow-wrap:anywhere]">
-                {message.content}
-              </p>
+              <p className="mb-1 text-sm font-medium text-zinc-500">{message.role === "user" ? "User" : "Assistant"}</p>
+              {message.role === "assistant" && message.parts?.length ? <ChatParts parts={message.parts} /> : (
+                <p className="text-base leading-7 whitespace-pre-wrap [overflow-wrap:anywhere]">{message.content}</p>
+              )}
             </article>
           ))}
 
-          {pending !== null ? (
+          {visiblePreview ? (
             <>
-              <article
-                aria-label="User message"
-                className="ml-auto w-fit max-w-[90%] rounded-lg bg-zinc-100 px-4 py-3"
-              >
+              <article aria-label="User message" className="ml-auto w-fit max-w-[90%] rounded-lg bg-zinc-100 px-4 py-3">
                 <p className="mb-1 text-sm font-medium text-zinc-500">User</p>
-                <p className="text-base leading-7 whitespace-pre-wrap [overflow-wrap:anywhere]">
-                  {pending}
-                </p>
+                <p className="text-base leading-7 whitespace-pre-wrap [overflow-wrap:anywhere]">{visiblePreview.user}</p>
               </article>
-              <p className="text-sm text-zinc-500" role="status">
-                Thinking…
-              </p>
+              {visiblePreview.parts.length ? (
+                <article aria-label={visiblePreview.incomplete ? "Incomplete assistant response" : "Assistant message"} className="pr-2">
+                  <div className="mb-1 flex items-baseline gap-3 text-sm font-medium text-zinc-500">
+                    <p>Assistant</p>
+                    {visiblePreview.incomplete ? <p>Incomplete response</p> : null}
+                  </div>
+                  <ChatParts parts={visiblePreview.parts} interrupted={visiblePreview.incomplete} />
+                </article>
+              ) : null}
             </>
           ) : null}
+          {pending !== null ? <p className="text-sm text-zinc-500" role="status">{streamStatus}</p> : null}
         </div>
       </div>
 
@@ -179,32 +216,18 @@ export default function Home() {
         {historyError ? (
           <div className="mb-3 flex items-baseline gap-3 text-sm" role="alert">
             <p className="text-red-700">{historyError}</p>
-            <button
-              type="button"
-              className="shrink-0 underline underline-offset-4"
-              onClick={() => setRefresh((value) => value + 1)}
-            >
+            <button type="button" className="shrink-0 underline underline-offset-4" onClick={() => setRefresh((value) => value + 1)}>
               Retry
             </button>
           </div>
         ) : null}
+        {sendError ? <p className="mb-3 text-sm text-red-700" role="alert">{sendError}</p> : null}
 
-        {sendError ? (
-          <p className="mb-3 text-sm text-red-700" role="alert">
-            {sendError}
-          </p>
-        ) : null}
-
-        <form
-          className="rounded-lg border border-zinc-300 p-3 focus-within:border-zinc-500"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void sendMessage();
-          }}
-        >
-          <label htmlFor="message" className="sr-only">
-            Message
-          </label>
+        <form className="rounded-lg border border-zinc-300 p-3 focus-within:border-zinc-500" onSubmit={(event) => {
+          event.preventDefault();
+          void sendMessage();
+        }}>
+          <label htmlFor="message" className="sr-only">Message</label>
           <textarea
             ref={textarea}
             id="message"
@@ -216,30 +239,19 @@ export default function Home() {
             placeholder="Write a message…"
             aria-describedby="message-help"
             className="block max-h-48 min-h-16 w-full resize-y bg-transparent text-base leading-6 outline-none placeholder:text-zinc-400 disabled:opacity-60"
-            onChange={(event) => {
-              setDraft(event.target.value);
-              setSendError("");
-            }}
+            onChange={(event) => editDraft(event.target.value)}
             onKeyDown={(event) => {
-              if (
-                event.key === "Enter" &&
-                !event.shiftKey &&
-                !event.nativeEvent.isComposing
-              ) {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 void sendMessage();
               }
             }}
           />
           <div className="mt-2 flex items-center justify-between gap-3">
-            <p id="message-help" className="text-xs text-zinc-500">
-              Enter to send. Shift + Enter for a new line.
-            </p>
+            <p id="message-help" className="text-xs text-zinc-500">Enter to send. Shift + Enter for a new line.</p>
             <button
               type="submit"
-              disabled={
-                loading || pending !== null || !draft.trim() || !!historyError
-              }
+              disabled={loading || pending !== null || !draft.trim() || !!historyError}
               className="min-h-10 shrink-0 rounded-md bg-zinc-900 px-4 text-sm font-medium text-white hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 disabled:cursor-not-allowed disabled:opacity-40"
             >
               {pending !== null ? "Sending…" : sendError ? "Retry send" : "Send"}
