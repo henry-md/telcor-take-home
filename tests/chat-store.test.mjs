@@ -37,7 +37,7 @@ function store({ failCreate = false, failDelete = false } = {}) {
 
 const exchange = { content: "Hello", requestId: "test-request", answer: "Hi", responseItems: [] };
 
-test("clearing the shared chat invalidates older generations under the write lock", async () => {
+test("clearing the chat invalidates older generations under the write lock", async () => {
   const { db, state, trace } = store();
   const version = await chatVersion(db);
   trace.length = 0;

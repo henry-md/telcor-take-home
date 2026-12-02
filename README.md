@@ -1,6 +1,6 @@
 # Telcor take-home
 
-A shared chat built with Next.js, TypeScript, Tailwind CSS, Prisma, PostgreSQL, and the OpenAI Responses API. Everyone sees the same conversation. There is no sign-in.
+A chat built with Next.js, TypeScript, Tailwind CSS, Prisma, PostgreSQL, and the OpenAI Responses API. There is no sign-in.
 
 [Open the app](https://telcor-take-home-production.up.railway.app) · [Railway project](https://railway.com/project/0d71fe52-4731-42d8-a0ee-3b5f70e21aa0)
 
@@ -43,9 +43,9 @@ Local development runs with `pnpm dev`.
 
 Messages are stored in PostgreSQL. A user message and its complete reply are saved together after generation and any tool calls finish. Retrying a completed request returns the saved exchange without simulating another stream. Interrupted responses stay visibly incomplete and leave the draft available to resend.
 
-The browser refreshes shared history every five seconds and when the window regains focus. The latest 50 messages provide model context; older messages remain in the chat history. Other visitors see completed exchanges through this shared history.
+The browser refreshes history every five seconds and when the window regains focus. The latest 50 messages provide model context; older messages remain in the chat history.
 
-**Delete chat** opens a confirmation dialog before permanently clearing the conversation for everyone. Replies that were already streaming when the chat was deleted cannot save themselves back into the cleared history.
+**Delete chat** opens a confirmation dialog before permanently clearing the conversation. Replies that were already streaming when the chat was deleted cannot save themselves back into the cleared history.
 
 ## Streaming and tools
 

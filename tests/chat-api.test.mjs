@@ -49,7 +49,7 @@ test("preserves aborts so an unmounted request stays cancelled", async () => {
   await assert.rejects(requestMessages({ signal: controller.signal }), (error) => error === abort);
 });
 
-test("deletes the shared chat and requires an empty saved history", async () => {
+test("deletes the chat and requires an empty saved history", async () => {
   const controller = new AbortController();
   const fetch = mock.method(globalThis, "fetch", async () => Response.json({ messages: [] }));
   assert.equal(await deleteChat(controller.signal), undefined);

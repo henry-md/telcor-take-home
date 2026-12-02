@@ -190,10 +190,7 @@ export default function Home() {
     <main className="mx-auto flex h-dvh w-full max-w-3xl flex-col px-5 sm:px-8">
       <header className="flex shrink-0 items-center justify-between gap-3 border-b border-zinc-200 py-6">
         <h1 className="text-lg font-medium tracking-tight">Telcor</h1>
-        <div className="flex items-center gap-2 sm:gap-4">
-          <p className="text-sm text-zinc-500">Shared chat</p>
-          <DeleteChatDialog onDelete={deleteConversation} />
-        </div>
+        <DeleteChatDialog onDelete={deleteConversation} />
       </header>
 
       <div
@@ -214,7 +211,7 @@ export default function Home() {
           <div className="pt-10">
             <h2 className="text-lg font-medium">Start a conversation</h2>
             <p className="mt-2 text-sm leading-6 text-zinc-500">
-              Messages are saved and visible to everyone who opens this page.
+              Messages are saved automatically.
             </p>
             <button type="button" className="mt-3 text-sm underline underline-offset-4" onClick={() => {
               editDraft("Run the demo tool, then briefly explain what it returned.");

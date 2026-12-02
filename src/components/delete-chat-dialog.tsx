@@ -51,9 +51,9 @@ export function DeleteChatDialog({ onDelete }: { onDelete: () => Promise<void> }
             if (submitting.current) event.preventDefault();
           }}
         >
-          <AlertDialog.Title className="text-lg font-medium">Delete the shared chat?</AlertDialog.Title>
+          <AlertDialog.Title className="text-lg font-medium">Delete the chat?</AlertDialog.Title>
           <AlertDialog.Description className="mt-2 text-sm leading-6 text-zinc-600">
-            This permanently deletes the conversation for everyone. This action cannot be undone.
+            This permanently deletes the conversation. This action cannot be undone.
           </AlertDialog.Description>
           {error ? <p className="mt-3 text-sm leading-6 text-red-700" role="alert">{error}</p> : null}
           <form className="mt-6 flex flex-wrap justify-end gap-3" onSubmit={(event) => {
