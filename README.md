@@ -25,7 +25,7 @@ Open http://localhost:7535. `OPENAI_MODEL` defaults to `gpt-4.1-mini`.
 
 The Railway project contains the app and PostgreSQL. The app's `DATABASE_URL` references the database service; `OPENAI_API_KEY` is a server environment variable. Neither secret belongs in Git.
 
-The app service uses Node.js 24 and these commands:
+The app service builds the included Dockerfile with Node.js 24 and uses these commands:
 
 | Setting | Value |
 | --- | --- |
