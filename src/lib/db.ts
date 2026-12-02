@@ -1,16 +1,29 @@
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@/generated/prisma/client";
+import { developmentDatabase, type DevDatabaseCache } from "./dev-db-cache.ts";
 
-const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
+const globalForPrisma = globalThis as unknown as {
+  prisma?: PrismaClient;
+  prismaCache?: DevDatabaseCache<PrismaClient>;
+};
 
-export const db =
-  globalForPrisma.prisma ??
-  new PrismaClient({
-    adapter: new PrismaPg({
-      connectionString: process.env.DATABASE_URL,
-      max: 5,
-      connectionTimeoutMillis: 10_000,
-    }),
-  });
+const connection = {
+  connectionString: process.env.DATABASE_URL,
+  max: 5,
+  connectionTimeoutMillis: 10_000,
+};
 
-if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = db;
+function createDatabase() {
+  return new PrismaClient({ adapter: new PrismaPg(connection) });
+}
+
+function developmentClient() {
+  // Adopt the old cache once so its superseded pool is also disconnected.
+  const cache = globalForPrisma.prismaCache ??= { client: globalForPrisma.prisma };
+  delete globalForPrisma.prisma;
+  // Regeneration exports a new constructor containing the complete generated schema.
+  // Plain application edits keep that constructor and reuse the connection pool.
+  return developmentDatabase(cache, [PrismaClient, PrismaPg, JSON.stringify(connection)], createDatabase);
+}
+
+export const db = process.env.NODE_ENV === "production" ? createDatabase() : developmentClient();
