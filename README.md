@@ -2,6 +2,8 @@
 
 A shared chat built with Next.js, TypeScript, Tailwind CSS, Prisma, PostgreSQL, and the OpenAI Responses API. Everyone sees the same conversation. There is no sign-in.
 
+[Open the app](https://telcor-take-home-production.up.railway.app) · [Railway project](https://railway.com/project/0d71fe52-4731-42d8-a0ee-3b5f70e21aa0)
+
 ## Local development
 
 Use Node.js 24 and a PostgreSQL database.
@@ -24,6 +26,8 @@ Open http://localhost:7535. `OPENAI_MODEL` defaults to `gpt-4.1-mini`.
 ## Railway
 
 The Railway project contains the app and PostgreSQL. The app's `DATABASE_URL` references the database service; `OPENAI_API_KEY` is a server environment variable. Neither secret belongs in Git.
+
+Pushes to `main` deploy automatically from GitHub. Database migrations run before the new app version starts.
 
 The app service builds the included Dockerfile with Node.js 24 and uses these commands:
 
