@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import { db } from "@/lib/db";
 import { Prisma } from "@/generated/prisma/client";
+import { assistantText } from "@/lib/openai-response";
 
 export const dynamic = "force-dynamic";
 
@@ -56,7 +57,7 @@ export async function POST(request: Request) {
       store: false,
     });
 
-    const answer = response.output_text.trim();
+    const answer = assistantText(response);
     if (!answer) throw new Error("Empty response");
 
     // Save each exchange together so a failed request can be retried safely.

@@ -1,18 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-
-type Message = {
-  id: number;
-  role: "user" | "assistant";
-  content: string;
-  createdAt: string;
-};
-
-type MessagesResponse = {
-  messages?: Message[];
-  error?: string;
-};
+import { requestMessages, type Message } from "@/lib/chat-api";
 
 export default function Home() {
   const [messages, setMessages] = useState<Message[]>([]);
@@ -40,18 +29,10 @@ export default function Home() {
       const startedAt = revision.current;
 
       try {
-        const response = await fetch("/api/messages", {
-          cache: "no-store",
-          signal: controller.signal,
-        });
-        const data: MessagesResponse = await response.json();
-
-        if (!response.ok || !data.messages) {
-          throw new Error(data.error || "Could not load messages.");
-        }
+        const history = await requestMessages({ signal: controller.signal });
 
         if (active && startedAt === revision.current && !sending.current) {
-          setMessages(data.messages);
+          setMessages(history);
           setHistoryError("");
           setLoading(false);
         }
@@ -102,18 +83,12 @@ export default function Home() {
     setSendError("");
 
     try {
-      const response = await fetch("/api/messages", {
+      const history = await requestMessages({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ content, requestId: request.current.id }),
       });
-      const data: MessagesResponse = await response.json();
-
-      if (!response.ok || !data.messages) {
-        throw new Error(data.error || "Could not send your message. Try again.");
-      }
-
-      setMessages(data.messages);
+      setMessages(history);
       setHistoryError("");
       request.current = null;
     } catch (error) {

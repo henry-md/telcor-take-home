@@ -49,6 +49,7 @@ The browser refreshes shared history every five seconds and when the window rega
 ## Checks
 
 ```sh
+npm test
 npm run lint
 npm run typecheck
 npm run build
