@@ -6,22 +6,19 @@ A shared chat built with Next.js, TypeScript, Tailwind CSS, Prisma, PostgreSQL, 
 
 ## Local development
 
-Use Node.js 24 and a PostgreSQL database.
+Use Node.js 24. Local development connects to the same Railway PostgreSQL database as the deployed app. This checkout's `.env.local` is already configured with its public connection URL and TLS certificate.
 
 ```sh
 npm ci
-cp .env.example .env.local
-```
-
-Set `DATABASE_URL` and `OPENAI_API_KEY` in `.env.local`, then run:
-
-```sh
 npm run db:generate
-npm run db:deploy
 npm run dev
 ```
 
 Open http://localhost:7535. `OPENAI_MODEL` defaults to `gpt-4.1-mini`.
+
+For a fresh checkout, copy `.env.example` to `.env.local` and set `DATABASE_URL` to this project's Railway PostgreSQL public URL and `OPENAI_API_KEY` to the app's key. Keep the database's TLS CA certificate outside Git. The deployed app uses the private connection URL for the same database.
+
+Use `npm run db:deploy` to apply committed migrations. No local PostgreSQL server is needed.
 
 ## Railway
 
@@ -39,6 +36,8 @@ The app service builds the included Dockerfile with Node.js 24 and uses these co
 | Health check | `/api/health` |
 
 Railway supplies `PORT`. The server binds to `0.0.0.0`.
+
+The Dockerfile packages the Next.js web service for Railway. Local development runs with `npm run dev`.
 
 ## Behavior
 
