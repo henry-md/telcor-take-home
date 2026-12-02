@@ -6,19 +6,19 @@ A shared chat built with Next.js, TypeScript, Tailwind CSS, Prisma, PostgreSQL, 
 
 ## Local development
 
-Use Node.js 24. Local development connects to the same Railway PostgreSQL database as the deployed app. This checkout's `.env.local` is already configured with its public connection URL and TLS certificate.
+Use Node.js 24 and pnpm (the version is pinned in `package.json`). Local development connects to the same Railway PostgreSQL database as the deployed app. This checkout's `.env.local` is already configured with its public connection URL and TLS certificate.
 
 ```sh
-npm ci
-npm run db:generate
-npm run dev
+pnpm install --frozen-lockfile
+pnpm db:generate
+pnpm dev
 ```
 
 Open http://localhost:7535. `OPENAI_MODEL` defaults to `gpt-4.1-mini`.
 
 For a fresh checkout, copy `.env.example` to `.env.local` and set `DATABASE_URL` to this project's Railway PostgreSQL public URL and `OPENAI_API_KEY` to the app's key. Keep the database's TLS CA certificate outside Git. The deployed app uses the private connection URL for the same database.
 
-Use `npm run db:deploy` to apply committed migrations. No local PostgreSQL server is needed.
+Use `pnpm db:deploy` to apply committed migrations. No local PostgreSQL server is needed.
 
 ## Railway
 
@@ -26,18 +26,18 @@ The Railway project contains the app and PostgreSQL. The app's `DATABASE_URL` re
 
 Pushes to `main` deploy automatically from GitHub. Database migrations run before the new app version starts.
 
-The app service builds the included Dockerfile with Node.js 24 and uses these commands:
+The app service uses Railway's native Node.js builder (Railpack), Node.js 24, and these commands:
 
 | Setting | Value |
 | --- | --- |
-| Build | `npm run build` |
-| Pre-deploy | `npm run db:deploy` |
-| Start | `npm start` |
+| Build | `pnpm run build` |
+| Pre-deploy | `pnpm run db:deploy` |
+| Start | `pnpm start` |
 | Health check | `/api/health` |
 
 Railway supplies `PORT`. The server binds to `0.0.0.0`.
 
-The Dockerfile packages the Next.js web service for Railway. Local development runs with `npm run dev`.
+Local development runs with `pnpm dev`.
 
 ## Behavior
 
@@ -48,8 +48,8 @@ The browser refreshes shared history every five seconds and when the window rega
 ## Checks
 
 ```sh
-npm test
-npm run lint
-npm run typecheck
-npm run build
+pnpm test
+pnpm lint
+pnpm typecheck
+pnpm build
 ```

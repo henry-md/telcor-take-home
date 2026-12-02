@@ -38,8 +38,14 @@
   "engines": {
     "node": ">=24.11.0 <25"
   },
-  "overrides": {
-    "effect": "^3.22.1"
-  },
-  "packageManager": "npm@11.11.0"
+  "packageManager": "pnpm@10.34.9",
+  "pnpm": {
+    "overrides": {
+      "effect": "^3.22.1"
+    },
+    "onlyBuiltDependencies": [
+      "@prisma/engines",
+      "prisma"
+    ]
+  }
 }

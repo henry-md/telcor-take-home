@@ -2,7 +2,9 @@
 
 Local development and the deployed app use the same Railway PostgreSQL database. Local `.env.local` uses its public connection URL; the deployed app uses its private connection URL. Do not create or use a local PostgreSQL or SQLite database for this project. Use HTTP fixtures for isolated UI failure tests.
 
-The Dockerfile packages the web service for Railway. Start local development with `npm run dev`.
+Use pnpm for installs, scripts, and dependency changes. Keep `pnpm-lock.yaml` committed and use the pnpm version pinned in `package.json`.
+
+Deploy with Railway's native Node.js builder (Railpack). Keep the repository free of Docker-specific build files. Start local development with `pnpm dev`.
 
 <!-- BEGIN:nextjs-agent-rules -->
 
