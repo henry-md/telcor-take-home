@@ -64,8 +64,9 @@ function parseEvent(line: string): ChatEvent {
   throw new StreamError(sendError);
 }
 
-async function chatResponse(options: RequestInit, fallback: string): Promise<Response> {
-  return fetch("/api/messages", { cache: "no-store", ...options }).catch((error) => {
+async function chatResponse(options: RequestInit, fallback: string, caseId?: string): Promise<Response> {
+  const url = caseId ? `/api/messages?caseId=${encodeURIComponent(caseId)}` : "/api/messages";
+  return fetch(url, { cache: "no-store", ...options }).catch((error) => {
     if (options.signal?.aborted) throw error;
     throw new Error(fallback);
   });
@@ -75,9 +76,9 @@ async function responseData(response: Response): Promise<MessagesResponse | null
   return response.json().catch(() => null);
 }
 
-export async function requestMessages(options: RequestInit = {}): Promise<Message[]> {
+export async function requestMessages(options: RequestInit = {}, caseId?: string): Promise<Message[]> {
   const fallback = options.method === "POST" ? sendError : "Couldn't load messages. Please try again.";
-  const response = await chatResponse(options, fallback);
+  const response = await chatResponse(options, fallback, caseId);
   const data = await responseData(response);
   options.signal?.throwIfAborted();
   if (!response.ok || !isMessages(data?.messages)) {
@@ -86,9 +87,9 @@ export async function requestMessages(options: RequestInit = {}): Promise<Messag
   return data.messages;
 }
 
-export async function deleteChat(signal?: AbortSignal): Promise<void> {
+export async function deleteChat(signal?: AbortSignal, caseId?: string): Promise<void> {
   const fallback = "Couldn't delete the chat. Please try again.";
-  const response = await chatResponse({ method: "DELETE", signal }, fallback);
+  const response = await chatResponse({ method: "DELETE", signal }, fallback, caseId);
   const data = await responseData(response);
   signal?.throwIfAborted();
   if (!response.ok || !isMessages(data?.messages) || data.messages.length !== 0) {
@@ -97,7 +98,7 @@ export async function deleteChat(signal?: AbortSignal): Promise<void> {
 }
 
 export async function streamMessage(
-  payload: { content: string; requestId: string },
+  payload: { content: string; requestId: string; caseId?: string },
   onUpdate: (update: ChatUpdate) => void,
   signal?: AbortSignal,
 ): Promise<Message[]> {

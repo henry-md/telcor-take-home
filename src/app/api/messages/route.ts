@@ -12,8 +12,15 @@ const select = {
   id: true, role: true, content: true, createdAt: true, responseItems: true,
 } as const;
 
-async function history(): Promise<Message[]> {
-  const rows = await db.message.findMany({ orderBy: { id: "asc" }, select });
+function caseFromUrl(request: Request): string | undefined {
+  const value = new URL(request.url).searchParams.get("caseId");
+  if (value === null) return;
+  if (!/^[a-zA-Z0-9_-]{1,100}$/.test(value)) throw new Error("Invalid case ID");
+  return value;
+}
+
+async function history(caseId?: string): Promise<Message[]> {
+  const rows = await db.message.findMany({ where: { caseId: caseId ?? null }, orderBy: { id: "asc" }, select });
   return rows.map(({ responseItems, ...message }) => ({
     ...message,
     createdAt: message.createdAt.toISOString(),
@@ -23,9 +30,9 @@ async function history(): Promise<Message[]> {
   }));
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    return Response.json({ messages: await history() }, { headers: { "Cache-Control": "no-store" } });
+    return Response.json({ messages: await history(caseFromUrl(request)) }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("Message history failed", {
       name: error instanceof Error ? error.name : "UnknownError",
@@ -35,9 +42,9 @@ export async function GET() {
   }
 }
 
-export async function DELETE() {
+export async function DELETE(request: Request) {
   try {
-    await clearChat(db);
+    await clearChat(db, caseFromUrl(request));
     return Response.json({ messages: [] }, { headers: { "Cache-Control": "no-store" } });
   } catch {
     return Response.json({ error: "Couldn't delete the chat. Please try again." }, { status: 503 });
@@ -52,10 +59,11 @@ export async function POST(request: Request) {
     return Response.json({ error: "Send a valid JSON message." }, { status: 400 });
   }
 
-  const { content, requestId } = (body ?? {}) as Record<string, unknown>;
+  const { content, requestId, caseId } = (body ?? {}) as Record<string, unknown>;
   if (
     typeof content !== "string" || !content.trim() || content.trim().length > 10_000 ||
-    typeof requestId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)
+    typeof requestId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId) ||
+    (caseId !== undefined && (typeof caseId !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(caseId)))
   ) {
     return Response.json({ error: "Enter a message of up to 10,000 characters." }, { status: 400 });
   }
@@ -83,8 +91,9 @@ export async function POST(request: Request) {
           abort.signal.throwIfAborted();
           const existing = await db.message.findUnique({ where: { requestId } });
           if (existing) {
+            if (existing.caseId !== (caseId ?? null)) throw new ChatRunError("This request belongs to another conversation.");
             // A completed retry returns saved history directly, never simulated deltas.
-            emit({ type: "done", messages: await history() });
+            emit({ type: "done", messages: await history(caseId) });
             return;
           }
           if (!process.env.OPENAI_API_KEY) {
@@ -92,8 +101,9 @@ export async function POST(request: Request) {
             return;
           }
 
-          const version = await chatVersion(db);
-          const recent = await db.message.findMany({ orderBy: { id: "desc" }, take: 50, select });
+          const version = await chatVersion(db, caseId);
+          const context = caseId ? await caseContext(caseId) : undefined;
+          const recent = await db.message.findMany({ where: { caseId: caseId ?? null }, orderBy: { id: "desc" }, take: 50, select });
           const input: ResponseInputItem[] = recent.reverse().flatMap((message): ResponseInputItem[] =>
             message.role === "assistant" && Array.isArray(message.responseItems)
               ? message.responseItems as unknown as ResponseInputItem[]
@@ -102,7 +112,7 @@ export async function POST(request: Request) {
           input.push({ role: "user", content: content.trim() });
 
           let result: ResponseInputItem[] | undefined;
-          for await (const event of runChat(input, { signal: abort.signal, requestId })) {
+          for await (const event of runChat(input, { signal: abort.signal, requestId, caseContext: context })) {
             if (event.type === "result") result = event.items;
             else emit(event);
           }
@@ -113,7 +123,7 @@ export async function POST(request: Request) {
           const responseItems = JSON.parse(JSON.stringify(result)) as Prisma.InputJsonValue;
           try {
             const saved = await saveExchange(db, version, {
-              content: content.trim(), requestId, answer, responseItems,
+              content: content.trim(), requestId, answer, responseItems, caseId,
             });
             if (!saved) {
               emit({ type: "reset" });
@@ -122,7 +132,7 @@ export async function POST(request: Request) {
           } catch (error) {
             if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) throw error;
           }
-          emit({ type: "done", messages: await history() });
+          emit({ type: "done", messages: await history(caseId) });
         } catch (error) {
           if (!abort.signal.aborted) {
             const status = error instanceof OpenAI.APIError ? error.status : undefined;
@@ -158,5 +168,39 @@ export async function POST(request: Request) {
       "Cache-Control": "no-store, no-transform",
       "X-Accel-Buffering": "no",
     },
+  });
+}
+
+async function caseContext(caseId: string): Promise<string> {
+  const record = await db.case.findUnique({
+    where: { id: caseId },
+    include: {
+      documents: { where: { active: true } },
+      currentPolicy: { include: { documents: true } },
+      latestRun: true,
+      draft: true,
+    },
+  });
+  if (!record) throw new ChatRunError("The selected case no longer exists.");
+  const documents = [...new Map([
+    ...record.documents, ...(record.currentPolicy?.documents ?? []),
+  ].map((document) => [document.id, document])).values()];
+  let remaining = 120_000;
+  return JSON.stringify({
+    title: record.title,
+    documents: documents.map((document) => {
+      const content = document.content.slice(0, Math.min(40_000, remaining));
+      remaining -= content.length;
+      return { id: document.id, name: document.name, content, truncated: content.length < document.content.length };
+    }),
+    policy: record.currentPolicy && {
+      id: record.currentPolicy.id, scope: record.currentPolicy.scope,
+      tree: record.currentPolicy.tree, citations: record.currentPolicy.citations,
+    },
+    assessment: record.latestRun && {
+      assessment: record.latestRun.assessment, summary: record.latestRun.summary,
+      policyPaths: record.latestRun.policyPaths, citations: record.latestRun.citations,
+    },
+    workingDraft: record.draft?.body,
   });
 }

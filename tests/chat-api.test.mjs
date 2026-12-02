@@ -4,6 +4,14 @@ import { deleteChat, requestMessages } from "../src/lib/chat-api.ts";
 
 afterEach(() => mock.restoreAll());
 
+test("case history and deletion stay scoped without changing legacy URLs", async () => {
+  const fetch = mock.method(globalThis, "fetch", async () => Response.json({ messages: [] }));
+  await requestMessages({}, "case-a");
+  await deleteChat(undefined, "case-b");
+  assert.equal(fetch.mock.calls[0].arguments[0], "/api/messages?caseId=case-a");
+  assert.equal(fetch.mock.calls[1].arguments[0], "/api/messages?caseId=case-b");
+});
+
 test("accepts message history and forwards send options", async () => {
   const messages = [{ id: 1, role: "user", content: "Hello", createdAt: "2026-12-02T00:00:00Z" }];
   const fetch = mock.method(globalThis, "fetch", async () => Response.json({ messages }));

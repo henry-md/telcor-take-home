@@ -30,6 +30,17 @@ function fakeClient(rounds) {
   };
 }
 
+test("case chat receives source context without treating draft text as evidence", async () => {
+  const client = fakeClient([async function* () { yield completed([text("answer", "The report supports the criterion.")]); }]);
+  for await (const event of runChat([{ role: "user", content: "What supports this criterion?" }], {
+    client, caseContext: '{"documents":[{"name":"biopsy","content":"ER negative"}]}',
+  })) void event;
+  assert.match(client.calls[0].params.input[0].content, /ER negative/);
+  assert.match(client.calls[0].params.instructions, /draft letter is editing context, not evidence/i);
+  assert.match(client.calls[0].params.instructions, /without claiming to change/i);
+  assert.equal(client.calls[0].params.input[1].content, "What supports this criterion?");
+});
+
 test("yields provider deltas before the model can complete", async () => {
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
