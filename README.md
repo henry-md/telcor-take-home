@@ -2,7 +2,9 @@
 
 An appeal-letter workspace built with Next.js, TypeScript, Tailwind CSS, Prisma, PostgreSQL, and the Vercel AI SDK. It includes case chat using the OpenAI Responses API. There is no sign-in.
 
-[Open the app](https://telcor-take-home-production.up.railway.app) · [Railway project](https://railway.com/project/0d71fe52-4731-42d8-a0ee-3b5f70e21aa0)
+[Open the app](https://telcor-take-home-production.up.railway.app) · [System design](https://telcor-take-home-production.up.railway.app/system-design.html) · [Railway project](https://railway.com/project/0d71fe52-4731-42d8-a0ee-3b5f70e21aa0)
+
+The standalone design document lives in `public/system-design.html`. Its styles and scripts are embedded in the file.
 
 ## Local development
 
