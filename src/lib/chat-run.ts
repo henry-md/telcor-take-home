@@ -6,9 +6,12 @@ import { ChatToolError, chatTools, executeTool, isChatTool, toolPart, type EditD
 import { chatInstructions, caseChatInstructions } from "./system-prompts.ts";
 
 export class ChatRunError extends Error {
-  constructor(message: string) {
+  readonly code?: "draft_conflict";
+
+  constructor(message: string, code?: "draft_conflict") {
     super(message);
     this.name = "ChatRunError";
+    this.code = code;
   }
 }
 
@@ -42,14 +45,8 @@ export async function* runChat(
 ): AsyncGenerator<ChatRunEvent> {
   const client = options.client ?? new OpenAI({ timeout: 60_000, maxRetries: 1 });
   const items: ResponseInputItem[] = [];
-  let caseContext = options.caseContext;
-  const editDraft = caseContext && options.editDraft ? async (body: string) => {
-    const draft = await options.editDraft!(body);
-    // Keep the next model round's case context consistent with the tool result.
-    const context = JSON.parse(caseContext!);
-    caseContext = JSON.stringify({ ...context, workingDraft: draft.body, draftRevision: draft.revision });
-    return draft;
-  } : undefined;
+  const { caseContext } = options;
+  const editDraft = caseContext ? options.editDraft : undefined;
 
   for (let round = 0; round < 8; round += 1) {
     options.signal?.throwIfAborted();
@@ -114,7 +111,8 @@ export async function* runChat(
       } catch (error) {
         if (options.signal?.aborted) throw error;
         yield { type: "tool", part: toolPart(call, "error") };
-        throw new ChatRunError(error instanceof ChatToolError ? error.message : "The tool couldn't complete. Please try again.");
+        if (error instanceof ChatToolError) throw new ChatRunError(error.message, error.code);
+        throw new ChatRunError("The tool couldn't complete. Please try again.");
       }
       items.push({ type: "function_call_output", call_id: call.call_id, output });
       yield { type: "tool", part: toolPart(call, "completed", output) };

@@ -124,7 +124,7 @@ test("an interrupted response cannot append the same change again when retried w
       await options.editDraft(JSON.parse(options.caseContext).workingDraft + sentence);
     } catch (error) {
       assert.ok(error instanceof ChatToolError);
-      throw new ChatRunError(error.message);
+      throw new ChatRunError(error.message, error.code);
     }
     if (attempts === 1) throw new ChatRunError("The response was interrupted. Please try again.");
     yield result();
@@ -137,6 +137,7 @@ test("an interrupted response cannot append the same change again when retried w
 
   const retry = await events(await post(body));
   assert.match(retry.at(-1).error, /letter changed in another request/);
+  assert.equal(retry.at(-1).code, "draft_conflict");
   assert.equal(attempts, 2);
   assert.equal(state.writes, 1);
   assert.equal(state.record.draft.body, original + sentence);

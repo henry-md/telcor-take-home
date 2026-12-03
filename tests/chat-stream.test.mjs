@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
-import { ChatResetError, streamMessage } from "../src/lib/chat-api.ts";
+import { ChatDraftConflictError, ChatResetError, streamMessage } from "../src/lib/chat-api.ts";
 
 const encoder = new TextEncoder();
 const payload = { content: "Hello", requestId: "stream-test" };
@@ -136,6 +136,12 @@ test("preserves readable stream errors and hides malformed records", async () =>
     await assert.rejects(streamMessage(payload, () => {}), { message: expected });
     mock.restoreAll();
   }
+});
+
+test("distinguishes a confirmed draft conflict from a stream interruption", async () => {
+  const event = { type: "error", code: "draft_conflict", error: "The letter changed in another request." };
+  mock.method(globalThis, "fetch", async () => response(record(event)));
+  await assert.rejects(streamMessage(payload, () => {}), ChatDraftConflictError);
 });
 
 test("preserves HTTP errors and rejects non-streaming successful responses", async () => {

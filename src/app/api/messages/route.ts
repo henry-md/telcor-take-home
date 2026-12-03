@@ -116,7 +116,9 @@ export async function POST(request: Request) {
               draftRevision = workspace.draft.revision;
               return { body: workspace.draft.body, revision: workspace.draft.revision };
             } catch (error) {
-              if (error instanceof AppealStoreError) throw new ChatToolError(error.message);
+              if (error instanceof AppealStoreError) {
+                throw new ChatToolError(error.message, error.status === 409 ? "draft_conflict" : undefined);
+              }
               throw error;
             }
           } : undefined;
@@ -159,6 +161,7 @@ export async function POST(request: Request) {
               error: error instanceof ChatRunError ? error.message
                 : status === 429 ? "Chat is busy. Please try again in a moment."
                 : "Couldn't complete the response. Please try again.",
+              code: error instanceof ChatRunError ? error.code : undefined,
             });
           }
         } finally {

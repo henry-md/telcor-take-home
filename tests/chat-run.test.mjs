@@ -52,6 +52,7 @@ test("case chat receives source context without treating draft text as evidence"
 
 test("edits the complete current draft and returns saved text to the model", async () => {
   const body = "Dear reviewer,\n\nPlease reconsider this service. [1](#case:e_original)\n\nSincerely,\nThe original author";
+  const original = body.replace("this service", "the claim");
   const call = editCall(body);
   const saved = [];
   const client = fakeClient([
@@ -61,7 +62,7 @@ test("edits the complete current draft and returns saved text to the model", asy
   const events = [];
   for await (const event of runChat([{ role: "user", content: "Update the requested sentence." }], {
     client,
-    caseContext: JSON.stringify({ workingDraft: body.replace("this service", "the claim") }),
+    caseContext: JSON.stringify({ workingDraft: original }),
     async editDraft(value) {
       saved.push(value);
       return { body: value, revision: 8 };
@@ -78,13 +79,14 @@ test("edits the complete current draft and returns saved text to the model", asy
   assert.equal(output.call_id, call.call_id);
   assert.equal(JSON.parse(output.output).body, body);
   assert.equal(JSON.parse(output.output).revision, 8);
-  assert.equal(JSON.parse(client.calls[1].params.input[0].content.split("\n").slice(1).join("\n")).workingDraft, body);
+  // The follow-up sees the original wording and the saved edit in their original order.
+  assert.deepEqual(client.calls[1].params.input.slice(0, 2), client.calls[0].params.input);
   const parts = transcriptParts(events.at(-1).items);
   assert.deepEqual(parts[0], { type: "tool", id: call.call_id, name: "Edit draft", status: "completed", result: "Draft updated." });
   assert.equal(parts.some((part) => part.result?.includes(body)), false);
 });
 
-test("successive edits use the latest saved draft and revision in the same turn", async () => {
+test("successive edits keep the initial snapshot and provide each saved draft and revision", async () => {
   const original = "Please reconsider the denied claim. [1](#case:e_original)";
   const first = "Please reconsider the denied service. [1](#case:e_original)";
   const second = "Please reconsider the denied service promptly. [1](#case:e_original)";
@@ -104,12 +106,7 @@ test("successive edits use the latest saved draft and revision in the same turn"
     },
   })) events.push(event);
   assert.deepEqual(saves, [{ body: first, revision: 6 }, { body: second, revision: 7 }]);
-  const contexts = client.calls.map((call) => JSON.parse(call.params.input[0].content.split("\n").slice(1).join("\n")));
-  assert.deepEqual(contexts.map(({ workingDraft, draftRevision }) => ({ workingDraft, draftRevision })), [
-    { workingDraft: original, draftRevision: 6 },
-    { workingDraft: first, draftRevision: 7 },
-    { workingDraft: second, draftRevision: 8 },
-  ]);
+  assert.ok(client.calls.every(({ params }) => params.input[0].content === client.calls[0].params.input[0].content));
   const outputs = client.calls[2].params.input.filter((item) => item.type === "function_call_output");
   assert.deepEqual(outputs.map((output) => {
     const { body, revision } = JSON.parse(output.output);
@@ -153,8 +150,6 @@ test("omits retired tool reports from model replay while preserving visible hist
 
 test("rejects malformed or oversized draft edits before saving", async () => {
   for (const args of [
-    { body: "" },
-    { body: "   " },
     { body: "a".repeat(150_001) },
     { body: 12 },
     { body: "Replacement", caseId: "another-case" },
@@ -171,15 +166,30 @@ test("rejects malformed or oversized draft edits before saving", async () => {
   }
 });
 
+test("clears a draft when the reviewer requests an empty letter", async () => {
+  const client = fakeClient([
+    async function* () { yield completed([editCall("")]); },
+    async function* () { yield completed([text("answer", "I cleared the draft.")]); },
+  ]);
+  const saved = [];
+  const events = [];
+  for await (const event of runChat([{ role: "user", content: "Clear the draft." }], {
+    ...editableDraft, client,
+    async editDraft(body) { saved.push(body); return { body, revision: 2 }; },
+  })) events.push(event);
+  assert.deepEqual(saved, [""]);
+  assert.equal(events.find((event) => event.part?.status === "completed")?.part.result, "Draft updated.");
+});
+
 test("a draft save conflict reports failure without claiming the edit completed", async () => {
   const client = fakeClient([async function* () { yield completed([editCall("Replacement")]); }]);
   const events = [];
   await assert.rejects(async () => {
     for await (const event of runChat([], {
       client, caseContext: '{"workingDraft":"Original letter"}',
-      async editDraft() { throw new ChatToolError("The letter changed in another request. Reload the saved version before continuing."); },
+      async editDraft() { throw new ChatToolError("The letter changed in another request. Reload the saved version before continuing.", "draft_conflict"); },
     })) events.push(event);
-  }, /The letter changed in another request/);
+  }, { message: /The letter changed in another request/, code: "draft_conflict" });
   assert.deepEqual(events.map((event) => event.part.status), ["running", "error"]);
   assert.equal(client.calls.length, 1);
 });

@@ -3,13 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import { ChatParts } from "@/components/chat-parts";
 import { DeleteChatDialog } from "@/components/delete-chat-dialog";
-import { ChatResetError, deleteChat, requestMessages, streamMessage } from "@/lib/chat-api";
+import { ChatDraftConflictError, ChatResetError, deleteChat, requestMessages, streamMessage } from "@/lib/chat-api";
 import type { ChatPart, ChatUpdate, Message } from "@/lib/chat-types";
 
 type Preview = { user: string; parts: ChatPart[]; incomplete: boolean };
 type ChatCallbacks = {
   beforeSend?: () => Promise<number | undefined>;
-  onDraftUpdated?: () => void;
+  onDraftUpdated?: () => Promise<void>;
 };
 type ChatRequest = { content: string; id: string; draftRevision?: number };
 type CachedConversation = {
@@ -163,6 +163,7 @@ function Conversation({ caseId, active, beforeSend, onDraftUpdated }: { caseId?:
     const content = draft.trim();
     if (!content || sending.current || deleting.current || loading || historyError) return;
     if (request.current?.content !== content) request.current = { content, id: crypto.randomUUID() };
+    const retryingDraftRequest = request.current.draftRevision !== undefined;
     // An interrupted send can be retried with the same ID after switching cases.
     cacheConversation(caseId, { request: request.current, draft: content });
 
@@ -178,6 +179,8 @@ function Conversation({ caseId, active, beforeSend, onDraftUpdated }: { caseId?:
     setStreamStatus("Thinking…");
 
     let requestStarted = false;
+    let draftUpdated = false;
+    let retryAfterConflict = false;
     try {
       const draftRevision = await beforeSend?.();
       controller.signal.throwIfAborted();
@@ -193,7 +196,8 @@ function Conversation({ caseId, active, beforeSend, onDraftUpdated }: { caseId?:
           setStreamStatus(update.message);
         } else {
           if (update.type === "tool" && update.part.name === "Edit draft" && update.part.status === "completed") {
-            onDraftUpdated?.();
+            draftUpdated = true;
+            void onDraftUpdated?.();
           }
           setPreview((current) => current ? { ...current, parts: updatedParts(current.parts, update) } : current);
           setStreamStatus(update.type === "tool" && (update.part.status === "preparing" || update.part.status === "running")
@@ -215,10 +219,25 @@ function Conversation({ caseId, active, beforeSend, onDraftUpdated }: { caseId?:
       }
       setDraft(content);
       setPreview((current) => current?.parts.length ? { ...current, incomplete: true } : null);
-      setSendError(error instanceof Error ? error.message : "Couldn't send your message. Please try again.");
+      if (error instanceof ChatDraftConflictError) {
+        // Keep the original revision if an earlier attempt or tool call may have saved an edit.
+        retryAfterConflict = !retryingDraftRequest && !draftUpdated;
+        if (retryAfterConflict) {
+          request.current = null;
+          cacheConversation(caseId, { request: null });
+        }
+        setSendError(retryAfterConflict
+          ? "The draft changed while chat was working. Review the latest draft before retrying."
+          : "This request may have already changed the draft. Review the current draft and send any remaining edits as a new message.");
+      } else {
+        setSendError(error instanceof Error ? error.message : "Couldn't send your message. Please try again.");
+      }
     } finally {
       // A draft save can commit even if its tool acknowledgement never reaches the browser.
-      if (requestStarted) onDraftUpdated?.();
+      if (requestStarted) {
+        const refreshDraft = onDraftUpdated?.();
+        if (retryAfterConflict) await refreshDraft;
+      }
       if (activeSend.current === controller) {
         sending.current = false;
         activeSend.current = null;

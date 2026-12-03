@@ -1,9 +1,17 @@
 import type { FunctionTool, ResponseFunctionToolCall } from "openai/resources/responses/responses";
+import { draftInputSchema } from "./appeal-types.ts";
 import type { ToolPart } from "./chat-types";
 
 export type EditDraft = (body: string) => Promise<{ body: string; revision: number }>;
 
-export class ChatToolError extends Error {}
+export class ChatToolError extends Error {
+  readonly code?: "draft_conflict";
+
+  constructor(message: string, code?: "draft_conflict") {
+    super(message);
+    this.code = code;
+  }
+}
 
 type ToolContext = {
   signal?: AbortSignal;
@@ -17,6 +25,7 @@ type ChatTool = {
   publicResult: (output: string) => string | undefined;
 };
 
+const editDraftArguments = draftInputSchema.pick({ body: true });
 const editDraftTool: ChatTool = {
   definition: {
     type: "function",
@@ -24,7 +33,7 @@ const editDraftTool: ChatTool = {
     description: "Edit the selected case's current working draft when the reviewer requests a change. Supply the complete updated Markdown letter, including all unchanged text and citations. Err on the side of keeping the author's original words; make only the requested changes. Saves directly to the current draft without creating a historical snapshot. Returns the full saved draft and its revision.",
     parameters: {
       type: "object",
-      properties: { body: { type: "string", description: "The complete updated draft. Preserve the author's original wording and citation links wherever possible." } },
+      properties: { body: { type: "string", description: "The complete updated draft. Preserve the author's original wording and citation links wherever possible. Use an empty string if the reviewer asks to clear the draft." } },
       required: ["body"],
       additionalProperties: false,
     },
@@ -33,13 +42,11 @@ const editDraftTool: ChatTool = {
   label: "Edit draft",
   async execute(argumentsJson, { editDraft }) {
     if (!editDraft) throw new ChatToolError("Draft editing is unavailable in this conversation.");
-    const args: unknown = JSON.parse(argumentsJson);
-    if (!args || typeof args !== "object" || Array.isArray(args) ||
-      Object.keys(args).length !== 1 || !("body" in args) ||
-      typeof args.body !== "string" || !args.body.trim() || args.body.length > 150_000) {
+    const args = editDraftArguments.safeParse(JSON.parse(argumentsJson));
+    if (!args.success) {
       throw new ChatToolError("Provide the complete draft, up to 150,000 characters.");
     }
-    const draft = await editDraft(args.body);
+    const draft = await editDraft(args.data.body);
     return JSON.stringify({ message: "Draft updated.", ...draft });
   },
   publicResult(output) {

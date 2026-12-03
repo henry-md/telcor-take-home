@@ -8,6 +8,8 @@ const sendError = "Couldn't send your message. Please try again.";
 
 class StreamError extends Error {}
 
+export class ChatDraftConflictError extends StreamError {}
+
 export class ChatResetError extends Error {
   constructor() {
     super("The chat was deleted.");
@@ -59,7 +61,9 @@ function parseEvent(line: string): ChatEvent {
   }
   if (event.type === "reset") return { type: "reset" };
   if (event.type === "error") {
-    throw new StreamError(typeof event.error === "string" && event.error.trim() ? event.error : sendError);
+    const message = typeof event.error === "string" && event.error.trim() ? event.error : sendError;
+    if (event.code === "draft_conflict") throw new ChatDraftConflictError(message);
+    throw new StreamError(message);
   }
   throw new StreamError(sendError);
 }
@@ -150,8 +154,8 @@ export async function streamMessage(
     }
   } catch (error) {
     if (signal?.aborted) throw error;
-    if (error instanceof ChatResetError) throw error;
-    throw new Error(error instanceof StreamError ? error.message : sendError);
+    if (error instanceof ChatResetError || error instanceof StreamError) throw error;
+    throw new Error(sendError);
   } finally {
     await reader.cancel().catch(() => {});
     reader.releaseLock();

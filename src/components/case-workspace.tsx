@@ -85,9 +85,9 @@ function CaseChat({ caseId, active, resetting, store }: { caseId: string; active
           if (!snapshot) throw new Error("The case is no longer available. Reload before sending.");
           return snapshot.draft.revision;
         }}
-        onDraftUpdated={() => {
+        onDraftUpdated={async () => {
           store.invalidate(caseId);
-          void store.refresh(caseId).catch(() => {});
+          await store.refresh(caseId).catch(() => {});
         }} /> : null}
   </div>;
 }
@@ -464,7 +464,10 @@ export function CaseWorkspaceView() {
 
       <aside ref={reviewArea} className="flex min-h-[60vh] min-w-0 flex-col border-t border-zinc-200 lg:h-full lg:min-h-0 lg:border-t-0" aria-label="Case review">
         <nav className="flex shrink-0 gap-5 overflow-x-auto border-b border-zinc-200 px-5 lg:min-h-[var(--workspace-toolbar-height,49px)]" aria-label="Case panels">
-          {(["sources", "arguments", "history", "chat"] as const).map((item) => <button key={item} type="button" className={`min-h-12 shrink-0 border-b-2 text-sm capitalize ${pane === item ? "border-zinc-900 font-medium" : "border-transparent text-zinc-500 hover:border-zinc-200 hover:text-zinc-900"}`} aria-current={pane === item ? "page" : undefined} onClick={() => setPane(item)}>{item}</button>)}
+          {(["sources", "arguments", "history", "chat"] as const).map((item) => <button key={item} type="button" className={`min-h-12 shrink-0 border-b-2 text-sm capitalize ${pane === item ? "border-zinc-900 font-medium" : "border-transparent text-zinc-500 hover:border-zinc-200 hover:text-zinc-900"}`} aria-current={pane === item ? "page" : undefined} onClick={() => {
+            if (item === "chat") setVersionId(null);
+            setPane(item);
+          }}>{item}</button>)}
         </nav>
         {!caseLoading ? <CaseChat key={`chat:${workspace.case.id}`} caseId={workspace.case.id} active={pane === "chat"} resetting={busy === "reseed"} store={store} /> : null}
         {pane === "sources" && !caseLoading ? <SourcePanel key={workspace.case.id} workspace={workspace} sourceId={sourceId} citation={citation} busy={busy !== null || conflict} readOnly={!!runningTask} onError={setError}
