@@ -35,7 +35,7 @@ test("delivers text and tool updates before the final record or stream close", a
   assert.deepEqual(updates, [{ type: "text_delta", id: "before:0", delta: "Checking " }]);
   assert.equal(completed, false);
 
-  const tool = { type: "tool", id: "call_1", name: "Demo tool", status: "running" };
+  const tool = { type: "tool", id: "call_1", name: "Edit draft", status: "running" };
   controller.enqueue(record({ type: "tool", part: tool }));
   controller.enqueue(record({ type: "tool", part: { ...tool, status: "completed", result: "Done." } }));
   controller.enqueue(record({ type: "text_delta", id: "after:0", delta: "Finished." }));
@@ -73,7 +73,7 @@ test("decodes fragmented UTF-8, CRLF records, multiple records, and blank heartb
 });
 
 test("accepts tool preparation before text and preserves update order", async () => {
-  const tool = { type: "tool", id: "call_first", name: "Demo tool", status: "preparing" };
+  const tool = { type: "tool", id: "call_first", name: "Edit draft", status: "preparing" };
   const events = [
     { type: "tool", part: tool },
     { type: "text_delta", id: "intro:0", delta: "I am checking the tool." },

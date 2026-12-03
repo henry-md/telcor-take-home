@@ -2,7 +2,7 @@ import OpenAI from "openai";
 import { toResponseInputItems } from "openai/lib/responses/ResponseInputItems";
 import type { Response, ResponseInputItem } from "openai/resources/responses/responses";
 import type { ChatPart, ChatUpdate } from "./chat-types";
-import { ChatToolError, chatTools, executeTool, toolPart, type EditDraft } from "./chat-tools.ts";
+import { ChatToolError, chatTools, executeTool, isChatTool, toolPart, type EditDraft } from "./chat-tools.ts";
 import { chatInstructions, caseChatInstructions } from "./system-prompts.ts";
 
 export class ChatRunError extends Error {
@@ -15,12 +15,26 @@ export class ChatRunError extends Error {
 type RunOptions = {
   client?: OpenAI;
   signal?: AbortSignal;
-  requestId?: string;
   caseContext?: string;
   editDraft?: EditDraft;
 };
 
 export type ChatRunEvent = ChatUpdate | { type: "result"; items: ResponseInputItem[] };
+
+export function replayChatItems(items: ResponseInputItem[]): ResponseInputItem[] {
+  const retiredCalls = new Set(items.flatMap((item) =>
+    item.type === "function_call" && !isChatTool(item.name) ? [item.call_id] : [],
+  ));
+  if (!retiredCalls.size) return items;
+
+  // Replies and reasoning from this turn may also repeat the retired tool's output.
+  return items.filter((item) => {
+    if (item.type === "function_call" || item.type === "function_call_output") {
+      return typeof item.call_id !== "string" || !retiredCalls.has(item.call_id);
+    }
+    return item.type !== "message" && item.type !== "reasoning";
+  });
+}
 
 export async function* runChat(
   input: ResponseInputItem[],
@@ -96,7 +110,7 @@ export async function* runChat(
       yield { type: "tool", part: toolPart(call, "running") };
       let output: string;
       try {
-        output = await executeTool(call, { callId: call.call_id, requestId: options.requestId, signal: options.signal, editDraft });
+        output = await executeTool(call, { signal: options.signal, editDraft });
       } catch (error) {
         if (options.signal?.aborted) throw error;
         yield { type: "tool", part: toolPart(call, "error") };
@@ -118,7 +132,7 @@ export function transcriptParts(items: readonly ResponseInputItem[]): ChatPart[]
 
   const parts: ChatPart[] = [];
   for (const [index, item] of items.entries()) {
-    if (item.type === "function_call") {
+    if (item.type === "function_call" && isChatTool(item.name)) {
       const output = results.get(item.call_id);
       parts.push(toolPart(item, output === undefined ? "error" : "completed", output));
     } else if (item.type === "message" && item.role === "assistant" && Array.isArray(item.content)) {

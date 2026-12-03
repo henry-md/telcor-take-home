@@ -12,7 +12,7 @@ registerHooks({
       "@/lib/db": "export const db = globalThis.__caseChatDraft.db;",
       "@/generated/prisma/client": "export const Prisma = { PrismaClientKnownRequestError: class extends Error {} };",
       "@/lib/appeal-store": "export class AppealStoreError extends Error { constructor(message, status) { super(message); this.status = status; } } export const saveDraft = (...args) => globalThis.__caseChatDraft.saveDraft(...args);",
-      "@/lib/chat-run": `export { ChatRunError, transcriptParts, transcriptText } from ${JSON.stringify(chatRunUrl)}; export const runChat = (...args) => globalThis.__caseChatDraft.runChat(...args);`,
+      "@/lib/chat-run": `export { ChatRunError, replayChatItems, transcriptParts, transcriptText } from ${JSON.stringify(chatRunUrl)}; export const runChat = (...args) => globalThis.__caseChatDraft.runChat(...args);`,
       "@/lib/chat-tools": `export { ChatToolError } from ${JSON.stringify(new URL("../src/lib/chat-tools.ts", import.meta.url).href)};`,
       "@/lib/chat-store": "export const chatVersion = async () => 0; export const clearChat = async () => {}; export const saveExchange = (...args) => globalThis.__caseChatDraft.saveExchange(...args);",
     };

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runChat, transcriptParts, transcriptText } from "../src/lib/chat-run.ts";
+import { replayChatItems, runChat, transcriptParts, transcriptText } from "../src/lib/chat-run.ts";
 import { ChatToolError } from "../src/lib/chat-tools.ts";
 
 const text = (id, value) => ({
@@ -9,8 +9,13 @@ const text = (id, value) => ({
 });
 const delta = (id, value, type = "response.output_text.delta") => ({ type, item_id: id, content_index: 0, delta: value });
 const completed = (output) => ({ type: "response.completed", response: { id: "response", status: "completed", output } });
-const toolCall = (id = "call_demo") => ({ type: "function_call", id: `function_${id}`, call_id: id, name: "demo_tool", arguments: "{}", status: "completed" });
-const editCall = (body, id = "call_edit") => ({ ...toolCall(id), name: "edit_draft", arguments: JSON.stringify({ body }) });
+const editCall = (body, id = "call_edit") => ({
+  type: "function_call", id: `function_${id}`, call_id: id, name: "edit_draft", arguments: JSON.stringify({ body }), status: "completed",
+});
+const editableDraft = {
+  caseContext: '{"workingDraft":"Original letter","draftRevision":1}',
+  async editDraft(body) { return { body, revision: 2 }; },
+};
 
 function fakeClient(rounds) {
   const calls = [];
@@ -64,8 +69,8 @@ test("edits the complete current draft and returns saved text to the model", asy
   })) events.push(event);
   assert.deepEqual(saved, [body]);
   assert.match(client.calls[0].params.instructions, /preserv|keep.*author/i);
-  const editTool = client.calls[0].params.tools.find((tool) => tool.name === "edit_draft");
-  assert(editTool);
+  const [editTool] = client.calls[0].params.tools;
+  assert.deepEqual(client.calls[0].params.tools.map((tool) => tool.name), ["edit_draft"]);
   assert.equal(editTool.strict, true);
   assert.deepEqual(editTool.parameters.required, ["body"]);
   assert.equal(editTool.parameters.additionalProperties, false);
@@ -124,9 +129,26 @@ test("advertises and executes draft editing only for a case with a save callback
     await assert.rejects(async () => {
       for await (const event of runChat([], { ...options, client })) events.push(event);
     }, /tool couldn't complete|unavailable|case/i);
-    assert.equal(client.calls[0].params.tools.some((tool) => tool.name === "edit_draft"), false);
+    assert.deepEqual(client.calls[0].params.tools, []);
     assert.equal(events.some((event) => event.type === "tool" && event.part.status === "completed"), false);
   }
+});
+
+test("omits retired tool reports from model replay while preserving visible historical chat text", () => {
+  const retired = { ...editCall("unused", "call_retired"), name: "retired_tool", arguments: "{}" };
+  const current = editCall("Current letter");
+  const answer = text("earlier", "Previous reply.");
+  const reply = [
+    retired,
+    { type: "function_call_output", call_id: retired.call_id, output: "Retired tool result" },
+    current,
+    { type: "function_call_output", call_id: current.call_id, output: '{"message":"Draft updated."}' },
+    answer,
+  ];
+  assert.deepEqual(replayChatItems(reply), reply.slice(2, 4));
+  const ordinaryReply = reply.slice(2);
+  assert.deepEqual(replayChatItems(ordinaryReply), ordinaryReply);
+  assert.deepEqual(transcriptParts(reply).map((part) => part.id), [current.call_id, "earlier:0"]);
 });
 
 test("rejects malformed or oversized draft edits before saving", async () => {
@@ -186,12 +208,12 @@ test("yields provider deltas before the model can complete", async () => {
 
 test("streams before and after a real tool execution in one iterable", async () => {
   const reasoning = { type: "reasoning", id: "reasoning", summary: [], encrypted_content: "opaque-test-value" };
-  const call = toolCall();
-  const first = text("intro", "Checking the demo.");
+  const call = editCall("Revised letter");
+  const first = text("intro", "Updating the draft.");
   first.created_by = "server-only-provenance";
   const client = fakeClient([
     async function* () {
-      yield delta("intro", "Checking the demo.");
+      yield delta("intro", "Updating the draft.");
       yield { type: "response.function_call_arguments.delta", delta: "{", item_id: call.id };
       yield completed([reasoning, first, call]);
     },
@@ -202,27 +224,27 @@ test("streams before and after a real tool execution in one iterable", async () 
     },
   ]);
   const events = [];
-  for await (const event of runChat([{ role: "user", content: "Test the demo tool" }], { client, requestId: "request" })) events.push(event);
+  for await (const event of runChat([{ role: "user", content: "Update the draft" }], { ...editableDraft, client })) events.push(event);
   assert.deepEqual(events.map((event) => event.type), ["text_delta", "tool", "tool", "text_delta", "text_delta", "result"]);
   assert.equal(events[1].part.status, "running");
   assert.equal(events[2].part.status, "completed");
   assert.equal(events[2].part.id, call.call_id);
-  assert.match(events[2].part.result, /The demo tool ran successfully\.\nServer time: \d{4}-/);
+  assert.equal(events[2].part.result, "Draft updated.");
   const nextInput = client.calls[1].params.input;
-  assert.equal(nextInput[1].type, "reasoning");
-  assert.equal(nextInput[1].encrypted_content, reasoning.encrypted_content);
-  assert.equal("created_by" in nextInput[2], false);
-  assert.equal(nextInput[3].call_id, call.call_id);
-  assert.equal(nextInput[4].type, "function_call_output");
+  assert.equal(nextInput[2].type, "reasoning");
+  assert.equal(nextInput[2].encrypted_content, reasoning.encrypted_content);
+  assert.equal("created_by" in nextInput[3], false);
   assert.equal(nextInput[4].call_id, call.call_id);
-  assert.equal(client.calls[0].params.input.length, 1);
+  assert.equal(nextInput[5].type, "function_call_output");
+  assert.equal(nextInput[5].call_id, call.call_id);
+  assert.equal(client.calls[0].params.input.length, 2);
   const items = events.at(-1).items;
   const parts = transcriptParts(items);
   assert.deepEqual(parts.map((part) => part.type), ["text", "tool", "text"]);
   assert.equal(parts[0].id, "intro:0");
   assert.equal(parts[1].status, "completed");
   assert.equal(parts[2].id, "answer:0");
-  assert.equal(transcriptText(items), "Checking the demo.\n\nIt worked.");
+  assert.equal(transcriptText(items), "Updating the draft.\n\nIt worked.");
   assert.equal(JSON.stringify(parts).includes(reasoning.encrypted_content), false);
   assert.deepEqual(client.calls[0].params.include, ["reasoning.encrypted_content"]);
 });
@@ -243,7 +265,7 @@ test("streams refusals and keeps them in the public transcript", async () => {
 test("a tool announced before text keeps its place through completion and reload", async () => {
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
-  const call = toolCall();
+  const call = editCall("Revised letter");
   const client = fakeClient([
     async function* () {
       yield { type: "response.output_item.added", output_index: 0, item: { ...call, arguments: "", status: "in_progress" } };
@@ -256,7 +278,7 @@ test("a tool announced before text keeps its place through completion and reload
       yield completed([text("answer", "The tool finished.")]);
     },
   ]);
-  const run = runChat([], { client });
+  const run = runChat([], { ...editableDraft, client });
   const events = [(await run.next()).value, (await run.next()).value];
   assert.equal(events[0].type, "tool");
   assert.equal(events[0].part.status, "preparing");
@@ -321,18 +343,18 @@ test("forwards caller aborts and cancels a partially consumed upstream stream", 
 });
 
 test("invalid tool calls produce a failed card and stop the run", async () => {
-  const call = { ...toolCall(), arguments: '{"unexpected":true}' };
+  const call = { ...editCall("Revised letter"), arguments: "{" };
   const client = fakeClient([async function* () { yield completed([call]); }]);
-  const run = runChat([], { client });
+  const run = runChat([], { ...editableDraft, client });
   assert.equal((await run.next()).value.part.status, "running");
   assert.equal((await run.next()).value.part.status, "error");
   await assert.rejects(run.next(), /tool couldn't complete/);
 });
 
 test("bounds the number of streamed tool rounds", async () => {
-  const client = fakeClient(Array.from({ length: 8 }, (_, i) => async function* () { yield completed([toolCall(`call_${i}`)]); }));
+  const client = fakeClient(Array.from({ length: 8 }, (_, i) => async function* () { yield completed([editCall("Revised letter", `call_${i}`)]); }));
   const events = [];
-  await assert.rejects(async () => { for await (const event of runChat([], { client })) events.push(event); }, /tool-call limit/);
+  await assert.rejects(async () => { for await (const event of runChat([], { ...editableDraft, client })) events.push(event); }, /tool-call limit/);
   assert.equal(client.calls.length, 8);
   assert.equal(events.filter((event) => event.type === "tool" && event.part.status === "completed").length, 7);
 });

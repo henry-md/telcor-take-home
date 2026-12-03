@@ -2,7 +2,7 @@ import OpenAI from "openai";
 import type { ResponseInputItem } from "openai/resources/responses/responses";
 import { db } from "@/lib/db";
 import { Prisma } from "@/generated/prisma/client";
-import { ChatRunError, runChat, transcriptParts, transcriptText } from "@/lib/chat-run";
+import { ChatRunError, replayChatItems, runChat, transcriptParts, transcriptText } from "@/lib/chat-run";
 import type { ChatEvent, Message } from "@/lib/chat-types";
 import { chatVersion, clearChat, saveExchange } from "@/lib/chat-store";
 import { AppealStoreError, saveDraft } from "@/lib/appeal-store";
@@ -123,13 +123,13 @@ export async function POST(request: Request) {
           const recent = await db.message.findMany({ where: { caseId: caseId ?? null }, orderBy: { id: "desc" }, take: 50, select });
           const input: ResponseInputItem[] = recent.reverse().flatMap((message): ResponseInputItem[] =>
             message.role === "assistant" && Array.isArray(message.responseItems)
-              ? message.responseItems as unknown as ResponseInputItem[]
+              ? replayChatItems(message.responseItems as unknown as ResponseInputItem[])
               : [{ role: message.role, content: message.content }],
           );
           input.push({ role: "user", content: content.trim() });
 
           let result: ResponseInputItem[] | undefined;
-          for await (const event of runChat(input, { signal: abort.signal, requestId, caseContext: context?.text, editDraft })) {
+          for await (const event of runChat(input, { signal: abort.signal, caseContext: context?.text, editDraft })) {
             if (event.type === "result") result = event.items;
             else emit(event);
           }

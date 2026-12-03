@@ -73,7 +73,7 @@ Analysis orchestration, source tools, and validation live in `src/lib/appeal-run
 
 Model orchestration lives in `src/lib/chat-run.ts`, tool definitions and execution in `src/lib/chat-tools.ts`, and the browser transport in `src/lib/chat-api.ts`. The same response stays open across model/tool/model rounds. Adding a tool means adding its definition, executor, and public result formatter; the streaming transport stays the same.
 
-Ordered model output and tool results are saved server-side so later turns retain tool context. Reasoning and raw tool arguments are excluded from public chat history. Only public text and tool cards are sent to the browser. Tool handlers receive the request and call IDs for any future side-effect deduplication; the demo tool has no external side effects.
+The server saves model output and tool results in order for later turns. The browser receives public text and tool cards. Reasoning and raw tool arguments stay on the server.
 
 ## Checks
 
