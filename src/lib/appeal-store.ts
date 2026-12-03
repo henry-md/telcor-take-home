@@ -59,7 +59,8 @@ function storedRun(row: Prisma.RunGetPayload<{ include: typeof relations }>): St
     previousRunId: row.previousRunId, inputVersionId: row.inputVersionId,
     policyPaths: policyPathSchema.array().parse(row.policyPaths),
     citations: citationSchema.array().parse(row.citations),
-    outputType: outputTypeSchema.parse(row.outputType), assessment: assessmentSchema.parse(row.assessment), summary: row.summary,
+    outputType: outputTypeSchema.parse(row.outputType), assessment: assessmentSchema.parse(row.assessment),
+    message: row.outputType === "information_request" ? row.message : null,
     model: row.model, promptVersion: row.promptVersion, createdAt: row.createdAt.toISOString(),
   };
 }
@@ -375,14 +376,14 @@ export async function prepareAnalysis(caseId: string, revision: number, options:
       previousRunId: record.latestRunId, inputVersionId: inputVersion?.id ?? null,
       previousLetter: previousRun?.outputType === "information_request" ? "" : draft.body,
       createAppealAnywayFromRunId: options.createAppealAnywayFromRunId ?? null,
-      informationRequest: previousRun?.outputType === "information_request" ? previousRun.summary : null,
+      informationRequest: previousRun?.outputType === "information_request" ? previousRun.message : null,
     };
   });
 }
 
 export async function commitAnalysis(input: AnalysisInput, output: AnalysisResult, metadata: AnalysisMetadata): Promise<CaseWorkspace> {
   const result = validateAnalysisResult(output, input);
-  const body = result.outputType === "information_request" ? result.summary : result.letter;
+  const body = result.outputType === "information_request" ? result.message : result.letter;
   if (body === null) throw new AppealStoreError("An appeal output must contain a letter.");
   return db.$transaction(async (transaction) => {
     await lockCase(transaction, input.caseId);
@@ -425,7 +426,7 @@ export async function commitAnalysis(input: AnalysisInput, output: AnalysisResul
       caseId: input.caseId, requestId: input.requestId, policyId: result.policy?.id,
       previousRunId: input.previousRunId, inputVersionId: input.inputVersionId,
       policyPaths: json(result.policyPaths), citations: json(result.citations),
-      outputType: result.outputType, assessment: result.assessment, summary: result.summary,
+      outputType: result.outputType, assessment: result.assessment, message: result.message ?? "",
       model: metadata.model, promptVersion: metadata.promptVersion,
       documents: { connect: input.documents.map((document) => ({ id: document.id })) },
     } });

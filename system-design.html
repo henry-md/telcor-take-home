@@ -36,9 +36,7 @@
     <li><a href="#model"><span class="nav-number">02</span>Data model</a></li>
     <li><a href="#policy"><span class="nav-number">03</span>Policy and paths</a></li>
     <li><a href="#citations"><span class="nav-number">04</span>Citations and sources</a></li>
-    <li><a href="#analysis"><span class="nav-number">05</span>Analysis lifecycle</a></li>
-    <li><a href="#review"><span class="nav-number">06</span>Editing and approval</a></li>
-    <li><a href="#quality"><span class="nav-number">07</span>Quality and scope</a></li>
+    <li><a href="#tools"><span class="nav-number">05</span>Tool calls</a></li>
   </ol></nav>
 </aside>
 <main class="main" id="content">
@@ -49,7 +47,7 @@
   <p class="meta">Henry Deutsch · Telcor take-home · December 2, 2026</p>
 </header>
 <details class="mobile-contents"><summary>Contents</summary><ol>
-<li><a href="#goal">01 &nbsp; Design goal</a></li><li><a href="#model">02 &nbsp; Data model</a></li><li><a href="#policy">03 &nbsp; Policy and paths</a></li><li><a href="#citations">04 &nbsp; Citations and sources</a></li><li><a href="#analysis">05 &nbsp; Analysis lifecycle</a></li><li><a href="#review">06 &nbsp; Editing and approval</a></li><li><a href="#quality">07 &nbsp; Quality and scope</a></li>
+<li><a href="#goal">01 &nbsp; Design goal</a></li><li><a href="#model">02 &nbsp; Data model</a></li><li><a href="#policy">03 &nbsp; Policy and paths</a></li><li><a href="#citations">04 &nbsp; Citations and sources</a></li><li><a href="#tools">05 &nbsp; Tool calls</a></li>
 </ol></details>
 <section id="goal"><div class="section-title"><span class="section-number">01</span><h2>Design goal</h2></div>
 <p>My primary goal here was to focus on the review workflow. This means making good use of the time of the people who will review and edit these appeal letters.</p>
@@ -180,7 +178,7 @@
   citationIds: [&quot;p_panel&quot;],
   citations: [panelClause, tripleNegativeIndication, subtypeDefinition],
   model: &quot;gpt-6.2-sol&quot;,
-  promptVersion: &quot;appeal-v9&quot;,
+  promptVersion: &quot;appeal-v12&quot;,
   createdAt: &quot;2026-12-02T20:00:00Z&quot;,
   documents: [{ id: &quot;synthetic-policy-md&quot; }],
   runs: [{ id: &quot;run-1&quot; }, { id: &quot;run-2&quot; }],
@@ -200,7 +198,7 @@
   policyPaths: PolicyPath[];
   citations: Citation[];
   assessment: &quot;supported&quot; | &quot;not_supported&quot; | &quot;unclear&quot;;
-  <mark class="schema-highlight">summary</mark>: string;
+  <mark class="schema-highlight">message</mark>: string | null;
   model: string;
   promptVersion: string;
   createdAt: Date;
@@ -224,9 +222,9 @@
   policyPaths: [tripleNegativePath],
   citations: [tumorEvidence, erEvidence, prEvidence, her2Evidence],
   assessment: &quot;supported&quot;,
-  <mark class="schema-highlight">summary</mark>: &quot;Primary breast cancer and negative ER, PR, and HER2 support the panel indication.&quot;,
+  <mark class="schema-highlight">message</mark>: null,
   model: &quot;gpt-6.2-sol&quot;,
-  promptVersion: &quot;appeal-v9&quot;,
+  promptVersion: &quot;appeal-v12&quot;,
   createdAt: &quot;2026-12-02T20:02:00Z&quot;,
   case: { id: &quot;synthetic-appeal-case&quot; },
   policy: { id: &quot;policy-1&quot; },
@@ -437,17 +435,17 @@
 </div>
 <p class="small">All model fields and relationships are included. Nested JSON fields use the object types listed above. Dates in examples are ISO strings; generated IDs and timestamps are illustrative.</p>
 <p>A Run is created after generation and validation succeed. Request progress and errors stay in the active operation and UI. The initial model omits persistent execution status, a generation-reason field, and a separate change summary.</p>
-<p>There is no second collection of findings, criteria, questions, or review records duplicating the same reasoning. PolicyPaths carry affirmative arguments; the overall assessment explains uncertainty and gaps.</p>
+<p>There is no second collection of findings, criteria, questions, or review records duplicating the same reasoning. PolicyPaths carry affirmative arguments. An information request stores its user-facing text in <code>Run.message</code>; appeal Runs have a null message and no separate overall summary.</p>
 </section>
 <section id="policy"><div class="section-title"><span class="section-number">03</span><h2>Policy and paths</h2></div>
 <p>The Arguments tab has the following structure:</p>
 <ul>
-<li>Determination: application code maps <code>Run.assessment</code> to “Send Appeal,” “Missing Information,” or “Appeal Not Supported.”</li>
-<li>Policy: built from <code>Policy.summary</code>, generated at the time of Policy creation. This happens in the first analysis and is reused. <code>Policy.summary</code> is a written version of the boolean logic of the policy.</li>
-<li>Summary: built from <code>Run.summary</code>, generated at the time of analysis.</li>
-<li>Arguments: each <code>Run.policyPaths</code> entry creates one section. Its <code>summary</code> becomes the introductory paragraph; each block's <code>statement</code> becomes a bullet. Multiple paths are numbered.</li>
+<li>Determination: for an appeal, application code maps <code>Run.assessment</code> to “Send Appeal,” “Missing Information,” or “Appeal Not Supported.” Information requests do not show this line.</li>
+<li>Policy: the cited, generic rule explanation in <code>Policy.summary</code>, generated with the Policy and reused unchanged. It sits below the determination in one bordered disclosure, initially expanded. Its heading toggles the entire explanation. No separate overall case assessment section is displayed.</li>
+<li>Summary: the <code>Run.policyPaths</code> below the policy explanation, with each path's <code>summary</code> introducing its case-specific proof. Multiple paths use Summary 1, Summary 2, and so on. Each entire block's <code>statement</code> and evidence citations appear together in one numbered, bordered block. Numbering starts from one within each path. A bold topic sentence and its explanatory paragraphs remain part of the same Markdown statement.</li>
 <li>Citations: each block's <code>evidenceCitationIds</code> resolves through <code>Run.citations</code> to clickable links that open the original source excerpt.</li>
 </ul>
+<p>Information requests appear in the middle panel using <code>Run.message</code>. Their Arguments tab retains the generic Policy summary without a determination or case assessment. Scope metadata, the stored rule tree, and nested <code>all</code>/<code>any</code> controls are not displayed there. The tree below illustrates the stored structure used for validation.</p>
 <figure class="diagram" aria-label="Worked policy example">
 <p class="example-label">Worked example · CPT 81432 multigene panel · Exercise packet</p>
 <div class="tree"><div class="node"><span class="operator">ALL</span>Applicable panel requirements</div><div class="tree"><div class="node">Qualifying primary solid tumor</div><div class="node"><span class="operator">ANY</span>At least one qualifying indication</div><div class="tree"><div class="node">Triple-negative breast cancer</div><div class="node small">Other personal-history, family-history, or tumor/risk routes</div></div><div class="node">Applicable test scope and exclusions</div></div></div>
@@ -474,64 +472,13 @@
 <figcaption>Illustrative IDs. Each archived letter follows its own Run to its original evidence and Policy, even after the active packet changes.</figcaption></figure>
 <p>Archiving repeats the letter text and checkpoint metadata. It shares the original Run, Policy, and sources. Full text snapshots keep restoration simple; diff reconstruction adds complexity that this scope does not need.</p>
 </section>
-<section id="analysis"><div class="section-title"><span class="section-number">05</span><h2>Analysis lifecycle</h2></div>
-<p>Analyze and Reanalyze are explicit user actions. Uploading a document, saving a draft, opening a case, or inserting a database row never launches generation. There is no ingestion-time extraction service or extra model call to decide whether new evidence matters.</p>
-<figure class="diagram"><ol class="sequence">
-<li><b>Capture the exact inputs</b><span>Flush pending draft edits. Before reanalysis, archive changed working text if needed. Capture document IDs, selected Policy, draft revision, request ID, and the input archive.</span></li>
-<li><b>Read and interpret the packet</b><span>Use full documents and narrower source tools. Reuse the selected Policy, or create one when explicitly needed. Keep prior letter wording as editing context.</span></li>
-<li><b>Produce an appeal or information request</b><span>Create the Policy tree and cited rule summary when needed. Return either an appeal with supported PolicyPaths and letter text, or a cited request for information with no provisional letter. The application records the selected outcome in Run.outputType. The same bounded operation can include several model/tool rounds.</span></li>
-<li><b>Validate before publishing</b><span>Check shape, IDs, complete rule branches, citation ownership, summary links, targets, and exact excerpts. A bounded correction attempt can address rejected output.</span></li>
-<li><b>Commit against the captured state</b><span>Check that the draft revision, active document set, and selected Policy still match. Save the completed Run, a new Policy if needed, and an appeal or information-request history version together; replace the current output.</span></li>
-</ol><figcaption>A user-visible analysis operation, with reasoning and prose produced together. It is not a separate persistent job for every intermediate stage.</figcaption></figure>
-<p>An information request asks the reviewer for the specific evidence needed and explains why it matters. The application stores it with an unclear assessment and no affirmative paths. The middle panel displays it read-only with a <strong>Create Appeal Anyway</strong> action. Only the current request can start that action; older requests remain readable in history.</p>
-<p>Create Appeal Anyway starts another explicit analysis using the existing evidence and request. It creates a separate appeal output that acknowledges unresolved gaps; it does not establish an unsupported PolicyPath or alter the original request. The reviewer can instead add evidence and use Reanalyze.</p>
-<h3>Read broadly before searching narrowly</h3>
-<div class="table-wrap"><table><thead><tr><th>Tool</th><th>Purpose</th></tr></thead><tbody>
-<tr><td><code>readAllDocuments</code></td><td>Return the full original JSON, Markdown, or text in the analysis snapshot, with metadata and citation anchors. Include retained sources for a reused Policy.</td></tr>
-<tr><td><code>searchCaseEvidence</code></td><td>Find passages using local lexical matching. Return exact anchors and neighboring passages from the same document.</td></tr>
-<tr><td><code>readSourcePassage</code></td><td>Read a particular source handle with nearby context. Follow neighboring handles when more context is needed.</td></tr>
-</tbody></table></div>
-<p>The supplied packet is small enough to read in full. Search provides a narrower access path without introducing embeddings or a vector database. A failed keyword search does not establish that evidence is absent. Full JSON contents preserve relationships that isolated field values can obscure.</p>
-<h3>Failure and concurrent edits</h3>
-<p>If generation or validation fails, the current output remains intact. No incomplete Run or empty generated version is created. A pre-reanalysis archive may already exist because it was captured before model execution.</p>
-<p>Revision checks and database row locks prevent delayed saves or completed analysis from silently overwriting newer work. Active source and Policy comparisons prevent publishing against an input selection that changed during generation. Unique request IDs identify completed requests so retries need not create duplicate results.</p>
-<p>Reanalysis receives the exact prior archived letter and instructions to preserve the author's wording where facts and reasoning remain valid. The letter itself is not clinical or policy evidence. Preserving good wording is a prompt objective that still needs review.</p>
-</section>
-<section id="review"><div class="section-title"><span class="section-number">06</span><h2>Editing and approval</h2></div>
-<p>Autosave and history serve different purposes. Autosave protects the editable letter. History preserves appeal versions and read-only information requests.</p>
-<div class="table-wrap"><table><thead><tr><th>Action</th><th>Result</th></tr></thead><tbody>
-<tr><td>Type or autosave</td><td>Update the same Draft every second while dirty. Do not create a history entry for every edit.</td></tr>
-<tr><td>Archive version</td><td>Flush pending edits and capture an immutable checkpoint.</td></tr>
-<tr><td>Reanalyze</td><td>Preserve changed letter text, use it as editing context, then replace the current output on success. Retain each generated appeal or information request in history.</td></tr>
-<tr><td>Create Appeal Anyway</td><td>From the current information request, create a separate appeal that acknowledges unresolved evidence. Keep the original request in history.</td></tr>
-<tr><td>Download letter icon</td><td>Export the displayed letter as Markdown with cited source excerpts as footnotes.</td></tr>
-<tr><td>Restore</td><td>Copy an archived appeal and its originating Run into a working draft. Preserve the archive; approval does not carry forward. Information requests cannot be restored as letters.</td></tr>
-</tbody></table></div>
-<p>Saving, saved, and failed-save states give useful feedback. A failed save must retain unsaved text. Revision checks ensure an older response cannot acknowledge or overwrite an edit it did not save.</p>
-<h3>Changed sources require renewed review</h3>
-<p>A document change makes earlier analysis stale and clears the working approval. It does not delete the old result, rerun the model, or change the selected Policy. The reviewer explicitly requests analysis when the packet is ready, and explicitly rebuilds the Policy when its sources or interpretation need changing.</p>
-<p>The toolbar provides editing, archiving, and a download icon. Existing approval metadata remains attached to its exact historical letter version.</p>
-<p>History labels come from application events such as generation, manual archive, and approval. A separate model call to invent version names would add cost and variability without making those events more precise.</p>
-</section>
-<section id="quality"><div class="section-title"><span class="section-number">07</span><h2>Quality and scope</h2></div>
-<p>Prompt tuning balances concise writing with enough detail to verify the argument. The practical measure is how much work remains for a reviewer to check the evidence, correct the reasoning, and approve the letter.</p>
-<h3>Evaluation cases</h3>
-<div class="table-wrap"><table><thead><tr><th>Change or condition</th><th>Expected behavior</th></tr></thead><tbody>
-<tr><td>Supplied packet</td><td>Build the panel argument through the supported primary-tumor and triple-negative route, with appropriate scope and citations.</td></tr>
-<tr><td>Rename, reorder, or combine files</td><td>Use the available information without requiring particular filenames or six document roles.</td></tr>
-<tr><td>Remove all support for a required fact</td><td>Expose the gap. Do not complete an affirmative path by assumption.</td></tr>
-<tr><td>Introduce unresolved conflicting evidence</td><td>Surface the conflict. Do not silently choose a convenient source.</td></tr>
-<tr><td>Meet one alternative and fail another</td><td>Preserve the distinction between an alternative route and a shared requirement.</td></tr>
-<tr><td>Repeat analysis or replace a source</td><td>Reuse an unchanged Policy and unchanged documents; preserve old citations after replacement.</td></tr>
-<tr><td>Fail generation, race a save, or edit an approved letter</td><td>Preserve working text, reject stale writes, and keep approval tied to exact archived text.</td></tr>
-</tbody></table></div>
-<p>Keep prompts and evaluation cases in the repository and exercise the same analysis functions used by the app. Inspect both the structured argument and the letter. Use HTTP fixtures for isolated UI failure cases; the project's shared database is not a disposable test database.</p>
-<div class="note">Valid structure does not prove sound reasoning. A complete Boolean branch with resolvable citations can still misinterpret the policy or misread the evidence. Human review must check what those citations actually establish.</div>
-<h3>Scope decisions</h3>
-<p>Payer form generation is deferred because the repository supplies no payer form template. The requisition and denial are evidence and submission context, not payer forms to fill out.</p>
-<p>Communication timelines, Gmail integration, and electronic fax were explored as possible extensions. Those conversations did not establish an implementation commitment or the team's actual channel mix. The current focus remains letter generation and review.</p>
-<p>The initial design also avoids a background job system, exhaustive pathway enumeration, automatic ingestion analysis, vector retrieval, per-question persistence, and source duplication on every run. These choices keep the persisted model small enough to inspect and the workflow under the reviewer's control.</p>
-<details><summary>Tradeoffs that would justify revisiting the design</summary><p>Large source collections could justify more advanced retrieval. Unattended work that must survive a server restart could justify persistent execution records and a job runner. Actual submission requirements could justify packet assembly and communication records. Each addition should follow an observed workflow need.</p></details>
+<section id="tools"><div class="section-title"><span class="section-number">05</span><h2>Tool calls</h2></div>
+<ul>
+<li><code>readAllDocuments</code> (appeal analysis): Reads every full original document in the analysis snapshot, including reused Policy sources, with metadata and citation anchors.</li>
+<li><code>searchCaseEvidence</code> (appeal analysis): Searches source passages by literal words and returns matching excerpts, citation anchors, and neighboring passages.</li>
+<li><code>readSourcePassage</code> (appeal analysis): Reads one passage by <code>sourceId</code>, with its citation anchors and neighboring passages.</li>
+<li><code>edit_draft</code> (case chat): Edits the full current letter, preserves the author's wording, and updates the working draft without creating a history snapshot.</li>
+</ul>
 </section>
 <footer><p>Design basis: the agreed decisions in “main chat,” exploratory discussion in “thinking,” the Notion notes “12-2-26 Telcor technical intro,” and the repository's DESIGN.md. The exercise packet supplies the worked policy example.</p><p>Single-file document. Styling, diagrams, and interactions are embedded; no network connection is required.</p></footer>
 </main></div>

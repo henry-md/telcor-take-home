@@ -5,7 +5,7 @@ import {
   policyDefinition, policySchema, policyPathSchema,
   type AnalysisInput, type AnalysisMetadata, type AnalysisResult, type PolicyNode,
 } from "./appeal-types.ts";
-import { APPEAL_PROMPT_VERSION, appealInstructions } from "./appeal-prompt.ts";
+import { APPEAL_PROMPT_VERSION, appealInstructions, appealFinalStepInstructions } from "./system-prompts.ts";
 import { buildSourceCatalog, citationFor, createAppealTools, type SourcePassage } from "./appeal-tools.ts";
 import { AppealValidationError, validateAnalysisResult } from "./appeal-validation.ts";
 import { collectLetterCitations } from "./appeal-citations.ts";
@@ -28,7 +28,6 @@ function modelResultSchema(
 ) {
   const appealOutcomeSchema = z.object({
     type: z.literal("appeal"),
-    summary: z.string().min(1),
     policyPaths: z.array(path).min(createAppealAnyway ? 0 : 1),
     letter: z.string().min(1).max(150_000),
   }).strict();
@@ -145,7 +144,7 @@ export function materializeAnalysis(
     : value.policy ? policyCatalog.keys() : []);
   const allowedCaseIds = new Set(evidenceCatalog.keys());
   const letter = outcome.type === "appeal" ? normalizeLetterCitationNamespaces(outcome.letter, allowedCaseIds, allowedPolicyIds) : null;
-  const summary = normalizeLetterCitationNamespaces(outcome.type === "appeal" ? outcome.summary : outcome.message, allowedCaseIds, allowedPolicyIds);
+  const message = outcome.type === "information_request" ? normalizeLetterCitationNamespaces(outcome.message, allowedCaseIds, allowedPolicyIds) : null;
   const policyPaths = outcome.type === "appeal" ? outcome.policyPaths.map((path) => ({
     ...path,
     summary: normalizeLetterCitationNamespaces(path.summary, allowedCaseIds, allowedPolicyIds),
@@ -177,7 +176,7 @@ export function materializeAnalysis(
       ...collectPolicyCitations(value.policy.tree),
       ...letterCitationIds(policySummary, "policy"),
       ...letterCitationIds(letter ?? "", "policy"),
-      ...letterCitationIds(summary, "policy"),
+      ...letterCitationIds(message ?? "", "policy"),
       ...argumentTexts.flatMap((body) => letterCitationIds(body, "policy")),
     ], policyCatalog, "policy");
     policy = {
@@ -192,13 +191,13 @@ export function materializeAnalysis(
     outputType: outcome.type,
     assessment: policyPaths.length ? "supported" : "unclear",
     letter,
-    summary,
+    message,
     policy,
     policyPaths: policyPaths.map((path) => ({ ...path, policyId: input.policyId })),
     citations: citations([
       ...policyPaths.flatMap((path) => path.blocks.flatMap((block) => block.evidenceCitationIds)),
       ...letterCitationIds(letter ?? "", "case"),
-      ...letterCitationIds(summary, "case"),
+      ...letterCitationIds(message ?? "", "case"),
       ...argumentTexts.flatMap((body) => letterCitationIds(body, "case")),
     ], evidenceCatalog, "case"),
   }, input);
@@ -212,8 +211,8 @@ export function analysisPrompt(input: AnalysisInput, passages: readonly SourcePa
     mode: input.policy && !input.rebuildPolicy ? "reuse_saved_policy" : "interpret_policy",
     outputRules: {
       result: input.createAppealAnywayFromRunId
-        ? "The reviewer explicitly selected Create Appeal Anyway for the information request below. Return outcome:{type:appeal,summary,policyPaths,letter} with a full letter. policyPaths may be empty if the evidence still cannot support a complete argument. Preserve every material uncertainty and do not invent missing evidence or an affirmative path."
-        : "Choose exactly one outcome. Use outcome:{type:appeal,summary,policyPaths,letter} when you recommend submitting an appeal and can establish at least one complete supported policy argument. Otherwise use outcome:{type:information_request,message}. Write message directly to the user, explaining what prevents a recommendation and what information or clarification would let you proceed. Explain missing, conflicting, ambiguous, or contrary evidence in your own prose without assigning a reason category. Do not include letter, policyPaths, summary, or assessment in an information-request outcome.",
+        ? "The reviewer explicitly selected Create Appeal Anyway for the information request below. Return outcome:{type:appeal,policyPaths,letter} with a full letter. policyPaths may be empty if the evidence still cannot support a complete argument. Preserve every material uncertainty and do not invent missing evidence or an affirmative path."
+        : "Choose exactly one outcome. Use outcome:{type:appeal,policyPaths,letter} when you recommend submitting an appeal and can establish at least one complete supported policy argument. Otherwise use outcome:{type:information_request,message}. Write message directly to the user, explaining what prevents a recommendation and what information or clarification would let you proceed. Explain missing, conflicting, ambiguous, or contrary evidence in your own prose without assigning a reason category. Do not include letter, policyPaths, summary, or assessment in an information-request outcome.",
       policy: input.policy && !input.rebuildPolicy
         ? "Return policy:null. The application will retain the saved Policy, including its summary, unchanged. Use its existing condition IDs and citation IDs. A legacy summary:null stays null until an explicit rebuild. If its scope does not apply, choose an information-request outcome explaining the scope mismatch unless Create Appeal Anyway was explicitly requested."
         : "Return a neutral Policy outline with a generic cited summary if applicable source policy exists, otherwise null. The summary explains the complete all/any rule and its qualifying alternatives without patient facts or conclusions. Use only #policy links in Policy.summary. The application assigns the Policy ID and derives its catalog from your citation ID references.",
@@ -270,7 +269,7 @@ export async function analyzeAppeal(input: AnalysisInput, options: {
           if (stepNumber >= stepBudget - 1) return {
             toolChoice: "none",
             activeTools: [],
-            instructions: `${appealInstructions}\nFinish now with the complete structured output using the sources already supplied. No further tool calls are available. Choose the information-request outcome if you cannot support a recommendation to appeal, unless Create Appeal Anyway was explicitly requested.`,
+            instructions: appealFinalStepInstructions,
           };
         },
         maxOutputTokens: 16_000,

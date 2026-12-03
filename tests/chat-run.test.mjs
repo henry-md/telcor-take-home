@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runChat, transcriptParts, transcriptText } from "../src/lib/chat-run.ts";
+import { ChatToolError } from "../src/lib/chat-tools.ts";
 
 const text = (id, value) => ({
   type: "message", id, role: "assistant", status: "completed",
@@ -9,6 +10,7 @@ const text = (id, value) => ({
 const delta = (id, value, type = "response.output_text.delta") => ({ type, item_id: id, content_index: 0, delta: value });
 const completed = (output) => ({ type: "response.completed", response: { id: "response", status: "completed", output } });
 const toolCall = (id = "call_demo") => ({ type: "function_call", id: `function_${id}`, call_id: id, name: "demo_tool", arguments: "{}", status: "completed" });
+const editCall = (body, id = "call_edit") => ({ ...toolCall(id), name: "edit_draft", arguments: JSON.stringify({ body }) });
 
 function fakeClient(rounds) {
   const calls = [];
@@ -31,14 +33,133 @@ function fakeClient(rounds) {
 }
 
 test("case chat receives source context without treating draft text as evidence", async () => {
+  const workingDraft = `Dear reviewer,\n\n${"The author's original words. ".repeat(2_000)}\n[1](#case:e_original)`;
   const client = fakeClient([async function* () { yield completed([text("answer", "The report supports the criterion.")]); }]);
   for await (const event of runChat([{ role: "user", content: "What supports this criterion?" }], {
-    client, caseContext: '{"documents":[{"name":"biopsy","content":"ER negative"}]}',
+    client, caseContext: JSON.stringify({ documents: [{ name: "biopsy", content: "ER negative" }], workingDraft }),
   })) void event;
   assert.match(client.calls[0].params.input[0].content, /ER negative/);
+  assert.equal(JSON.parse(client.calls[0].params.input[0].content.split("\n").slice(1).join("\n")).workingDraft, workingDraft);
   assert.match(client.calls[0].params.instructions, /draft letter is editing context, not evidence/i);
   assert.match(client.calls[0].params.instructions, /without claiming to change/i);
   assert.equal(client.calls[0].params.input[1].content, "What supports this criterion?");
+});
+
+test("edits the complete current draft and returns saved text to the model", async () => {
+  const body = "Dear reviewer,\n\nPlease reconsider this service. [1](#case:e_original)\n\nSincerely,\nThe original author";
+  const call = editCall(body);
+  const saved = [];
+  const client = fakeClient([
+    async function* () { yield completed([call]); },
+    async function* () { yield completed([text("answer", "I updated the requested sentence.")]); },
+  ]);
+  const events = [];
+  for await (const event of runChat([{ role: "user", content: "Update the requested sentence." }], {
+    client,
+    caseContext: JSON.stringify({ workingDraft: body.replace("this service", "the claim") }),
+    async editDraft(value) {
+      saved.push(value);
+      return { body: value, revision: 8 };
+    },
+  })) events.push(event);
+  assert.deepEqual(saved, [body]);
+  assert.match(client.calls[0].params.instructions, /preserv|keep.*author/i);
+  const editTool = client.calls[0].params.tools.find((tool) => tool.name === "edit_draft");
+  assert(editTool);
+  assert.equal(editTool.strict, true);
+  assert.deepEqual(editTool.parameters.required, ["body"]);
+  assert.equal(editTool.parameters.additionalProperties, false);
+  const output = client.calls[1].params.input.find((item) => item.type === "function_call_output");
+  assert.equal(output.call_id, call.call_id);
+  assert.equal(JSON.parse(output.output).body, body);
+  assert.equal(JSON.parse(output.output).revision, 8);
+  assert.equal(JSON.parse(client.calls[1].params.input[0].content.split("\n").slice(1).join("\n")).workingDraft, body);
+  const parts = transcriptParts(events.at(-1).items);
+  assert.deepEqual(parts[0], { type: "tool", id: call.call_id, name: "Edit draft", status: "completed", result: "Draft updated." });
+  assert.equal(parts.some((part) => part.result?.includes(body)), false);
+});
+
+test("successive edits use the latest saved draft and revision in the same turn", async () => {
+  const original = "Please reconsider the denied claim. [1](#case:e_original)";
+  const first = "Please reconsider the denied service. [1](#case:e_original)";
+  const second = "Please reconsider the denied service promptly. [1](#case:e_original)";
+  const client = fakeClient([
+    async function* () { yield completed([editCall(first, "call_first")]); },
+    async function* () { yield completed([editCall(second, "call_second")]); },
+    async function* () { yield completed([text("answer", "I updated the sentence.")]); },
+  ]);
+  let revision = 6;
+  const saves = [];
+  const events = [];
+  for await (const event of runChat([], {
+    client, caseContext: JSON.stringify({ workingDraft: original, draftRevision: revision }),
+    async editDraft(body) {
+      saves.push({ body, revision });
+      return { body, revision: ++revision };
+    },
+  })) events.push(event);
+  assert.deepEqual(saves, [{ body: first, revision: 6 }, { body: second, revision: 7 }]);
+  const contexts = client.calls.map((call) => JSON.parse(call.params.input[0].content.split("\n").slice(1).join("\n")));
+  assert.deepEqual(contexts.map(({ workingDraft, draftRevision }) => ({ workingDraft, draftRevision })), [
+    { workingDraft: original, draftRevision: 6 },
+    { workingDraft: first, draftRevision: 7 },
+    { workingDraft: second, draftRevision: 8 },
+  ]);
+  const outputs = client.calls[2].params.input.filter((item) => item.type === "function_call_output");
+  assert.deepEqual(outputs.map((output) => {
+    const { body, revision } = JSON.parse(output.output);
+    return { body, revision };
+  }), [{ body: first, revision: 7 }, { body: second, revision: 8 }]);
+  assert.equal(transcriptParts(events.at(-1).items).filter((part) => part.type === "tool" && part.status === "completed").length, 2);
+});
+
+test("advertises and executes draft editing only for a case with a save callback", async () => {
+  for (const options of [
+    {},
+    { caseContext: '{"workingDraft":"Original letter"}' },
+    { editDraft: async () => { assert.fail("A case is required to edit a draft"); } },
+  ]) {
+    const client = fakeClient([async function* () { yield completed([editCall("Replacement")]); }]);
+    const events = [];
+    await assert.rejects(async () => {
+      for await (const event of runChat([], { ...options, client })) events.push(event);
+    }, /tool couldn't complete|unavailable|case/i);
+    assert.equal(client.calls[0].params.tools.some((tool) => tool.name === "edit_draft"), false);
+    assert.equal(events.some((event) => event.type === "tool" && event.part.status === "completed"), false);
+  }
+});
+
+test("rejects malformed or oversized draft edits before saving", async () => {
+  for (const args of [
+    { body: "" },
+    { body: "   " },
+    { body: "a".repeat(150_001) },
+    { body: 12 },
+    { body: "Replacement", caseId: "another-case" },
+    {},
+  ]) {
+    const call = { ...editCall("unused"), arguments: JSON.stringify(args) };
+    const client = fakeClient([async function* () { yield completed([call]); }]);
+    await assert.rejects(async () => {
+      for await (const event of runChat([], {
+        client, caseContext: '{"workingDraft":"Original letter"}',
+        async editDraft() { assert.fail("Invalid arguments must not reach the save callback"); },
+      })) void event;
+    }, /tool couldn't complete|draft/i);
+  }
+});
+
+test("a draft save conflict reports failure without claiming the edit completed", async () => {
+  const client = fakeClient([async function* () { yield completed([editCall("Replacement")]); }]);
+  const events = [];
+  await assert.rejects(async () => {
+    for await (const event of runChat([], {
+      client, caseContext: '{"workingDraft":"Original letter"}',
+      async editDraft() { throw new ChatToolError("The letter changed in another request. Reload the saved version before continuing."); },
+    })) events.push(event);
+  }, /The letter changed in another request/);
+  assert.deepEqual(events.map((event) => event.part.status), ["running", "error"]);
+  assert.equal(client.calls.length, 1);
 });
 
 test("yields provider deltas before the model can complete", async () => {

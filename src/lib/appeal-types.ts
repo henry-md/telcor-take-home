@@ -67,7 +67,6 @@ export type OutputType = z.infer<typeof outputTypeSchema>;
 const analysisResultBaseSchema = z.object({
   policy: policySchema.nullable(),
   citations: z.array(citationSchema),
-  summary: z.string().min(1),
 }).strict();
 
 /** Completed application results keep the two output shapes distinct. */
@@ -76,12 +75,14 @@ export const analysisResultSchema = z.discriminatedUnion("outputType", [
     outputType: z.literal("appeal"),
     policyPaths: z.array(policyPathSchema),
     assessment: z.enum(["supported", "unclear"]),
+    message: z.null(),
     letter: z.string().min(1).max(150_000),
   }).strict(),
   analysisResultBaseSchema.extend({
     outputType: z.literal("information_request"),
     policyPaths: z.array(policyPathSchema).max(0),
     assessment: z.literal("unclear"),
+    message: z.string().min(1).max(150_000),
     letter: z.null(),
   }).strict(),
 ]);
@@ -103,7 +104,7 @@ export type StoredRun = {
   id: string; caseId: string; requestId: string; policyId: string | null;
   sourceDocumentIds: string[]; previousRunId: string | null; inputVersionId: string | null;
   outputType: OutputType; policyPaths: PolicyPath[]; citations: Citation[]; assessment: Assessment;
-  summary: string; model: string; promptVersion: string; createdAt: string;
+  message: string | null; model: string; promptVersion: string; createdAt: string;
 };
 export type AppealCase = {
   id: string; title: string; currentPolicyId: string | null; latestRunId: string | null;

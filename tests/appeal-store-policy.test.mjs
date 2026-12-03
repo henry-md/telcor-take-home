@@ -123,7 +123,6 @@ function resultFor(input, { reuse = false, forcedAppeal = false, summarySource =
     },
     outcome: forcedAppeal ? {
       type: "appeal", policyPaths: [],
-      summary: `Please provide the signed final result [1](#case:${clinical.evidenceCitationId}).`,
       letter: "Please permit submission of the final report later. The qualifying result has not yet been established.",
     } : {
       type: "information_request", message: `Please provide the signed final result [1](#case:${clinical.evidenceCitationId}).`,
@@ -145,6 +144,8 @@ test("a cited Policy summary survives information-request persistence and reuse 
   const reloaded = await store.getWorkspace("case");
   assert.deepEqual(reloaded.policy, savedPolicy);
   assert.equal(reloaded.run.outputType, "information_request");
+  assert.equal(reloaded.run.message, reloaded.draft.body);
+  assert.equal(Object.hasOwn(reloaded.run, "summary"), false);
   const citation = savedPolicy.citations.find((item) => item.documentId === "summary-source");
   assert(citation, "a summary-only reference must enter the persisted Policy catalog");
   assert(savedPolicy.sourceDocumentIds.includes(citation.documentId));
@@ -159,6 +160,7 @@ test("a cited Policy summary survives information-request persistence and reuse 
     "reusing the Policy must retain an inactive source used only by its summary");
   const appeal = await store.commitAnalysis(input, resultFor(input, { reuse: true, forcedAppeal: true }), metadata);
   assert.equal(appeal.run.outputType, "appeal");
+  assert.equal(appeal.run.message, null);
   assert.deepEqual(appeal.policy, savedPolicy);
   assert.equal(state.policyCreates, 1);
   assert.deepEqual(appeal.versions.find((version) => version.id === savedVersion.id), savedVersion);

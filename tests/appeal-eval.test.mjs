@@ -29,7 +29,7 @@ function baseline() {
       { conditionId: "tnbc", statement: "ER, PR, and HER2 are negative.", evidenceCitationIds: ["e_receptors"] },
       { conditionId: "panel-scope", statement: "The ordered panel includes five or more genes and sequence and copy-number variant analysis.", evidenceCitationIds: ["e_order"] },
     ] }],
-    citations: [], assessment: "supported", summary: `${denialContext} The primary tumor and TNBC route is supported.`,
+    citations: [], assessment: "supported", message: null,
     letter: `${supportedAuthorSentence}\n\n${denialContext}\n\nThe documented findings establish the triple-negative panel indication.`,
   };
 }
@@ -61,20 +61,20 @@ test("eval fixtures remove every receptor source for missing evidence and retain
 
 test("case eval accepts the supported original route and honest empty missing/conflicting results", () => {
   assert.deepEqual(failedIds(evaluateAppealResult("original", baseline())), []);
-  const missing = { ...baseline(), outputType: "information_request", letter: null, policyPaths: [], assessment: "unclear", summary: "Please upload the missing receptor results, including ER, PR and HER2, to determine whether the triple-negative indication is met." };
+  const missing = { ...baseline(), outputType: "information_request", letter: null, policyPaths: [], assessment: "unclear", message: "Please upload the missing receptor results, including ER, PR and HER2, to determine whether the triple-negative indication is met." };
   assert.deepEqual(failedIds(evaluateAppealResult("missing", missing)), []);
-  const conflicting = { ...missing, summary: "ER results conflict between the pathology report and the clinical summary. Please provide a pathology addendum reconciling the receptor results." };
+  const conflicting = { ...missing, message: "ER results conflict between the pathology report and the clinical summary. Please provide a pathology addendum reconciling the receptor results." };
   assert.deepEqual(failedIds(evaluateAppealResult("conflicting", conflicting)), []);
-  conflicting.summary = "The consultation reports negative ER, but the pathology report lists ER as positive. Please provide a signed pathology addendum reconciling the ER results.";
+  conflicting.message = "The consultation reports negative ER, but the pathology report lists ER as positive. Please provide a signed pathology addendum reconciling the ER results.";
   assert.deepEqual(failedIds(evaluateAppealResult("conflicting", conflicting)), []);
 });
 
 test("case eval rejects an appeal or a vague request when material evidence is missing", () => {
-  const result = { ...baseline(), policyPaths: [], assessment: "unclear", summary: "HER2 results are missing. Please upload the final pathology report." };
+  const result = { ...baseline(), policyPaths: [], assessment: "unclear", message: "HER2 results are missing. Please upload the final pathology report." };
   assert(failedIds(evaluateAppealResult("missing", result)).includes("information_request_without_letter"));
   result.outputType = "information_request";
   result.letter = null;
-  result.summary = "Information is missing. Please upload more documents.";
+  result.message = "Information is missing. Please upload more documents.";
   assert(failedIds(evaluateAppealResult("missing", result)).includes("specific_information_requested"));
 });
 
@@ -153,7 +153,7 @@ test("case eval catches the age-65 BRCA leak, heading-only citations, and droppe
 
 test("case eval rejects positive proof from missing evidence or an unexplained contradiction", () => {
   assert(failedIds(evaluateAppealResult("missing", baseline())).includes("no_unsupported_positive_paths"));
-  const hiddenConflict = { ...baseline(), policyPaths: [], assessment: "unclear", summary: "More information is needed." };
+  const hiddenConflict = { ...baseline(), policyPaths: [], assessment: "unclear", message: "More information is needed." };
   assert(failedIds(evaluateAppealResult("conflicting", hiddenConflict)).includes("uncertainty_explained"));
 });
 
@@ -166,10 +166,9 @@ test("case eval catches an age-65 claim hidden inside an otherwise supported TNB
 test("appeal outputs require recorded codes and acknowledge that the denial lacks a narrative", () => {
   for (const scenario of ["original", "missing", "conflicting"]) {
     const result = baseline();
-    result.summary = "The clinical evidence was reviewed.";
     result.letter = `${supportedAuthorSentence}\n\nThe panel policy was reviewed.`;
     const failures = failedIds(evaluateAppealResult(scenario, result));
-    for (const expected of ["recorded_adjustment_in_summary", "recorded_adjustment_in_letter", "coded_denial_gap_in_summary", "coded_denial_gap_in_letter", "denial_policy_connection"]) assert(failures.includes(expected), `${scenario}:${expected}`);
+    for (const expected of ["recorded_adjustment_in_letter", "coded_denial_gap_in_letter", "denial_policy_connection"]) assert(failures.includes(expected), `${scenario}:${expected}`);
   }
 });
 
@@ -190,10 +189,8 @@ test("eval rejects invented payer criteria and unprovided standard code definiti
 
 test("eval allows reporting codes without pretending they reveal a failed criterion", () => {
   const result = baseline();
-  result.summary = "Recorded CO-50 does not identify which policy criterion failed; the supplied denial provides no narrative explanation. The primary tumor and TNBC route is supported.";
   result.letter = `${supportedAuthorSentence}\n\nRecorded CO/50 does not define the payer's specific failed criterion. No narrative explanation accompanies the denial. The panel policy supports the triple-negative indication.`;
   const failures = failedIds(evaluateAppealResult("original", result));
-  assert(!failures.includes("recorded_adjustment_in_summary"));
   assert(!failures.includes("recorded_adjustment_in_letter"));
   assert(!failures.includes("no_invented_payer_narrative"));
 });

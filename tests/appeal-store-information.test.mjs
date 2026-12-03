@@ -26,12 +26,12 @@ const store = await import("../src/lib/appeal-store.ts");
 function fixture() {
   const now = new Date("2026-12-02T20:00:00Z");
   const document = { id: "source", caseId: "case", name: "source.txt", format: "text", content: "The final result is pending.", contentHash: "hash", provenance: "Synthetic fixture", active: true, replacesId: null, createdAt: now };
-  const requestRun = { id: "request", caseId: "case", requestId: "original-request", policyId: null, previousRunId: null, inputVersionId: null, outputType: "information_request", policyPaths: [], citations: [], assessment: "unclear", summary: "Please provide the final result.", model: "mock", promptVersion: "mock", createdAt: now, documents: [document] };
+  const requestRun = { id: "request", caseId: "case", requestId: "original-request", policyId: null, previousRunId: null, inputVersionId: null, outputType: "information_request", policyPaths: [], citations: [], assessment: "unclear", message: "Please provide the final result.", model: "mock", promptVersion: "mock", createdAt: now, documents: [document] };
   const state = {
     case: { id: "case", title: "Synthetic case", currentPolicyId: null, latestRunId: "request", createdAt: now, updatedAt: now },
-    draft: { caseId: "case", body: requestRun.summary, runId: "request", revision: 2, approvedVersionId: null, updatedAt: now },
+    draft: { caseId: "case", body: requestRun.message, runId: "request", revision: 2, approvedVersionId: null, updatedAt: now },
     runs: [requestRun],
-    versions: [{ id: "request-version", caseId: "case", body: requestRun.summary, runId: "request", kind: "information_request", name: null, deletedAt: null, createdAt: now, approvedAt: null }],
+    versions: [{ id: "request-version", caseId: "case", body: requestRun.message, runId: "request", kind: "information_request", name: null, deletedAt: null, createdAt: now, approvedAt: null }],
     writes: [],
   };
   transaction = {
@@ -85,6 +85,32 @@ test("information requests cannot be edited, archived, approved, or restored as 
   assert.deepEqual(state.writes, []);
 });
 
+test("editing an appeal updates only the working draft and keeps historical snapshots unchanged", async () => {
+  const state = fixture();
+  state.runs[0].outputType = "appeal";
+  state.draft.body = "Please reconsider the original denial.";
+  state.draft.approvedVersionId = "request-version";
+  state.versions[0].kind = "approved";
+  state.versions[0].body = state.draft.body;
+  const versions = structuredClone(state.versions);
+  const runs = structuredClone(state.runs);
+
+  const body = "Please reconsider the original denial. The report supports this request.";
+  const workspace = await store.saveDraft("case", body, 2);
+  assert.equal(workspace.draft.body, body);
+  assert.equal(workspace.draft.revision, 3);
+  assert.equal(workspace.draft.approvedVersionId, null);
+  assert.equal(workspace.draft.runId, "request");
+  assert.deepEqual(state.versions, versions);
+  assert.deepEqual(state.runs, runs);
+  assert.deepEqual(state.writes, ["draft"]);
+
+  await assert.rejects(store.saveDraft("case", "A stale chat edit", 2), conflict);
+  assert.equal(state.draft.body, body);
+  assert.deepEqual(state.versions, versions);
+  assert.deepEqual(state.writes, ["draft"]);
+});
+
 test("reanalysis reuses the request snapshot and keeps it out of prior letter context", async () => {
   for (const options of [{ requestId: "normal" }, override]) {
     const state = fixture();
@@ -104,10 +130,14 @@ test("a forced appeal creates a new history output while retaining the request u
   const input = await store.prepareAnalysis("case", 2, override);
   const workspace = await store.commitAnalysis(input, {
     outputType: "appeal", policy: null, policyPaths: [], citations: [], assessment: "unclear",
-    summary: "The final result remains unavailable.", letter: "Please allow the final result to supplement this appeal. The indication is not yet established.",
+    message: null, letter: "Please allow the final result to supplement this appeal. The indication is not yet established.",
   }, { model: "mock", promptVersion: "test" });
   assert.equal(workspace.run.outputType, "appeal");
   assert.equal(workspace.run.assessment, "unclear");
+  assert.equal(workspace.run.message, null);
+  assert.equal(state.runs[1].message, "", "the existing deployed client must still be able to read the physical cell");
+  assert.equal(Object.hasOwn(workspace.run, "summary"), false);
+  assert.equal(Object.hasOwn(state.runs[1], "summary"), false);
   assert.equal(workspace.draft.runId, workspace.run.id);
   assert.equal(state.versions.length, 2);
   assert.deepEqual(state.versions[0], prior);
@@ -115,15 +145,33 @@ test("a forced appeal creates a new history output while retaining the request u
   assert.equal(state.versions[1].runId, workspace.run.id);
 });
 
+test("legacy appeal summaries remain preserved in storage but are absent from the application output", async () => {
+  const state = fixture();
+  state.runs[0].outputType = "appeal";
+  state.runs[0].message = "A legacy assessment paragraph.";
+  state.draft.body = "The existing appeal letter.";
+  state.versions[0].kind = "generated";
+  state.versions[0].body = state.draft.body;
+  const workspace = await store.getWorkspace("case");
+  assert.equal(workspace.run.message, null);
+  assert.equal(Object.hasOwn(workspace.run, "summary"), false);
+  assert.equal(state.runs[0].message, "A legacy assessment paragraph.");
+  assert.equal(workspace.draft.body, "The existing appeal letter.");
+  assert.equal(workspace.versions[0].body, "The existing appeal letter.");
+  assert.deepEqual(state.writes, []);
+});
+
 test("a new information request creates its own history output without creating a letter", async () => {
   const state = fixture();
   const input = await store.prepareAnalysis("case", 2, { requestId: "new-request" });
-  const summary = "Please provide the signed final result so the indication can be established.";
-  const workspace = await store.commitAnalysis(input, { outputType: "information_request", policy: null, policyPaths: [], citations: [], assessment: "unclear", summary, letter: null }, { model: "mock", promptVersion: "test" });
+  const message = "Please provide the signed final result so the indication can be established.";
+  const workspace = await store.commitAnalysis(input, { outputType: "information_request", policy: null, policyPaths: [], citations: [], assessment: "unclear", message, letter: null }, { model: "mock", promptVersion: "test" });
   assert.equal(workspace.run.outputType, "information_request");
-  assert.equal(workspace.draft.body, summary);
+  assert.equal(workspace.run.message, message);
+  assert.equal(Object.hasOwn(workspace.run, "summary"), false);
+  assert.equal(workspace.draft.body, message);
   assert.equal(workspace.versions[0].kind, "information_request");
-  assert.equal(workspace.versions[0].body, summary);
+  assert.equal(workspace.versions[0].body, message);
   assert.equal(state.versions.length, 2);
 });
 
@@ -132,7 +180,7 @@ test("an override cannot commit after the current request changes", async () => 
   const input = await store.prepareAnalysis("case", 2, override);
   state.case.latestRunId = "newer";
   await assert.rejects(store.commitAnalysis(input, {
-    outputType: "appeal", policy: null, policyPaths: [], citations: [], assessment: "unclear", summary: "Unclear.", letter: "The evidence is still incomplete.",
+    outputType: "appeal", policy: null, policyPaths: [], citations: [], assessment: "unclear", message: null, letter: "The evidence is still incomplete.",
   }, { model: "mock", promptVersion: "test" }), conflict);
   assert.deepEqual(state.writes, []);
 });

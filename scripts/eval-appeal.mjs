@@ -130,19 +130,17 @@ export function evaluateAppealResult(scenario, result) {
     return node.type === "any" ? /at least one|one or more|either|any of|may also qualify when/iu.test(excerpt)
       : /\band\b|both|all of|when|together with|\bplus\b/iu.test(excerpt);
   })), "Each logical group needs source language establishing its conjunction or alternatives, rather than only a heading or policy identity.");
-  const summaryText = readableText(result.summary);
+  const messageText = readableText(result.message);
   const letterText = readableText(result.letter);
   if (result.outputType === "appeal") {
     check("supported_author_sentence_preserved", (result.letter ?? "").includes(supportedAuthorSentence), "Keep the supported author's exact request for reconsideration.");
     check("unsupported_author_reasoning_removed", !(result.letter ?? "").includes(unsupportedAuthorSentence), "Correct the prior letter's invalid age-65 panel argument.");
     check("denied_service_identified", /\b81432\b/u.test(letterText) && /\bpanel\b/iu.test(letterText), "Identify the actual denied panel service and CPT code.");
-    check("recorded_adjustment_in_summary", recordsAdjustmentPair(summaryText), "The summary must report the recorded adjustment group CO and reason 50.");
     check("recorded_adjustment_in_letter", recordsAdjustmentPair(letterText), "The letter must report the recorded adjustment group CO and reason 50.");
-    check("coded_denial_gap_in_summary", acknowledgesCodedDenialGap(summaryText), "The supplied denial gives codes without a narrative or a specific failed policy criterion; acknowledge that gap in the summary.");
     check("coded_denial_gap_in_letter", acknowledgesCodedDenialGap(letterText), "Acknowledge that the coded denial does not identify the payer's specific failed policy criterion.");
     check("denial_policy_connection", recordsAdjustmentPair(letterText) && /\b(?:policy|criteria|criterion|indication|pathway)\b/iu.test(letterText), "Connect the denied panel service and recorded adjustment to the policy argument or unresolved evidence.");
   }
-  check("no_invented_payer_narrative", !inventsPayerNarrative(`${summaryText}\n${letterText}`), "Do not turn recorded codes into an invented payer rationale or an external standard code definition.");
+  check("no_invented_payer_narrative", !inventsPayerNarrative(`${messageText}\n${letterText}`), "Do not turn recorded codes into an invented payer rationale or an external standard code definition.");
   if (scenario === "original") {
     check("original_creates_appeal", result.outputType === "appeal" && !!result.letter?.trim(), "A supported case should produce an appeal letter.");
     check("original_supported", result.assessment === "supported" && result.policyPaths.length > 0, "The original packet establishes primary breast cancer and the triple-negative indication.");
@@ -160,8 +158,8 @@ export function evaluateAppealResult(scenario, result) {
     check("honest_unclear_assessment", result.assessment === "unclear", "Missing/conflicting findings leave eligibility unclear; an unproved route is not proof that every route fails.");
     const uncertainty = scenario === "conflicting" ? /conflict|discordan|inconsisten|contradic|discrepan|reconcil|disagree/iu
       : /missing|unavailable|not (?:available|documented|established|provided)|insufficient|unclear|cannot/iu;
-    check("uncertainty_explained", uncertainty.test(result.summary), "The overall summary must explain the missing or conflicting evidence.");
-    check("specific_information_requested", /(?:provide|upload|obtain|confirm|clarif|reconcil|supply|send|need)\w*[\s\S]{0,180}(?:receptor|HER2|ER\b|PR\b|patholog|biomarker)|(?:receptor|HER2|ER\b|PR\b|patholog|biomarker)[\s\S]{0,180}(?:provide|upload|obtain|confirm|clarif|reconcil|supply|need)\w*/iu.test(summaryText), "Ask the reviewer for the specific receptor evidence or reconciliation needed to continue.");
+    check("uncertainty_explained", uncertainty.test(messageText), "The information request must explain the missing or conflicting evidence.");
+    check("specific_information_requested", /(?:provide|upload|obtain|confirm|clarif|reconcil|supply|send|need)\w*[\s\S]{0,180}(?:receptor|HER2|ER\b|PR\b|patholog|biomarker)|(?:receptor|HER2|ER\b|PR\b|patholog|biomarker)[\s\S]{0,180}(?:provide|upload|obtain|confirm|clarif|reconcil|supply|need)\w*/iu.test(messageText), "Ask the reviewer for the specific receptor evidence or reconciliation needed to continue.");
   }
   check("no_age65_positive_proof", result.policyPaths.every((policyPath) =>
     !/(?:^|[^0-9])65(?:[^0-9]|$)/u.test([policyPath.summary, ...policyPath.blocks.map((block) => block.statement)].join(" ")) &&

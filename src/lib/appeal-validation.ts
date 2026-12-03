@@ -63,7 +63,7 @@ function checkPolicyReferences(node: PolicyNode, catalog: Set<string>) {
 }
 
 /** Drafts may be edited freely; generated results and approval must resolve every marker. */
-export function validateLetterCitations(body: string, caseCitations: Citation[], policyCitations: Citation[], subject: "letter" | "summary" | "argument summary" | "argument statement" = "letter"): void {
+export function validateLetterCitations(body: string, caseCitations: Citation[], policyCitations: Citation[], subject: "letter" | "message" | "argument summary" | "argument statement" = "letter"): void {
   const evidenceIds = new Set(caseCitations.map((citation) => citation.id));
   const policyIds = new Set(policyCitations.map((citation) => citation.id));
   try {
@@ -159,13 +159,13 @@ export function validateAnalysisResult(value: unknown, input: AnalysisInput): An
       "Create Appeal Anyway must produce an appeal, while keeping missing information explicit.");
     requireValid(result.assessment === "unclear" && result.policyPaths.length === 0 && result.letter === null,
       "An information request must be unclear, have no affirmative paths, and contain no letter.");
+    validateLetterCitations(result.message, result.citations, policy?.citations ?? [], "message");
   } else {
     requireValid(result.letter !== null, "An appeal output must contain a letter.");
     requireValid(result.assessment !== "unclear" || !!input.createAppealAnywayFromRunId,
       "Missing information must produce an information request instead of a letter unless Create Appeal Anyway was requested.");
     validateLetterCitations(result.letter, result.citations, policy?.citations ?? []);
   }
-  validateLetterCitations(result.summary, result.citations, policy?.citations ?? [], "summary");
   const letterNamespaces = new Set(collectLetterCitations(result.letter ?? "").map((target) => target.namespace));
   requireValid(result.assessment !== "supported" || (letterNamespaces.has("case") && letterNamespaces.has("policy")),
     "A supported letter needs both case-evidence and Policy citation links.");

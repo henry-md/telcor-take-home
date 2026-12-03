@@ -112,7 +112,7 @@ model Run {
   citations      Json
   assessment     AppealAssessment
   outputType     AppealOutputType  @default(appeal)
-  summary        String
+  message        String?           @map("summary")
   model          String
   promptVersion  String
   createdAt      DateTime          @default(now())

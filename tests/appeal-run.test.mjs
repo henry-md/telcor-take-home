@@ -54,7 +54,6 @@ function fixture() {
           { conditionId: "tnbc", statement: "The subtype is triple negative.", evidenceCitationIds: [subtype.evidenceCitationId] },
         ],
       }],
-      summary: "The panel route is supported by the tumor and subtype evidence.",
       letter: `Please reconsider the panel denial. A primary tumor is documented [1](#case:${tumor.evidenceCitationId}) and the subtype is triple negative [2](#case:${subtype.evidenceCitationId}). The panel policy supports this route [P1](#policy:${policyPassage.policyCitationId}).`,
     },
   };
@@ -89,7 +88,7 @@ test("OpenAI receives two exclusive output shapes and leaves the information req
   assert.equal(branches.length, 2);
   const appeal = branches.find((branch) => branch.properties.type.const === "appeal");
   const request = branches.find((branch) => branch.properties.type.const === "information_request");
-  assert.deepEqual(Object.keys(appeal.properties).sort(), ["letter", "policyPaths", "summary", "type"]);
+  assert.deepEqual(Object.keys(appeal.properties).sort(), ["letter", "policyPaths", "type"]);
   assert.deepEqual(Object.keys(request.properties).sort(), ["message", "type"]);
   assert.deepEqual([...request.required].sort(), ["message", "type"]);
   assert.equal(request.additionalProperties, false);
@@ -103,12 +102,20 @@ test("OpenAI receives two exclusive output shapes and leaves the information req
   ]) {
     const value = { policy: output.policy, outcome: { type: "information_request", message } };
     assert(providerSchema.safeParse(value).success);
-    assert.equal(materializeAnalysis(value, input, catalog).summary, message);
-    for (const extra of [{ reason: "conflicting_information" }, { letter: "A provisional letter" }, { policyPaths: [] }, { assessment: "unclear" }]) {
+    const result = materializeAnalysis(value, input, catalog);
+    assert.equal(result.message, message);
+    assert.equal(Object.hasOwn(result, "summary"), false);
+    for (const extra of [{ reason: "conflicting_information" }, { letter: "A provisional letter" }, { policyPaths: [] }, { assessment: "unclear" }, { summary: "An obsolete Run summary." }]) {
       assert.equal(providerSchema.safeParse(withOutcome(value, extra)).success, false);
     }
   }
   assert.equal(providerSchema.safeParse(withOutcome(output, { policyPaths: [] })).success, false);
+  assert.equal(providerSchema.safeParse(withOutcome(output, { summary: "An obsolete appeal summary." })).success, false);
+  const result = materializeAnalysis(output, input, catalog);
+  assert.equal(result.message, null);
+  assert.equal(Object.hasOwn(result, "summary"), false);
+  assert.throws(() => validateAnalysisResult({ ...result, summary: "An obsolete Run summary." }, input), /required result format/u);
+  assert.throws(() => validateAnalysisResult({ ...result, message: "An appeal cannot contain an information request." }, input), /required result format/u);
 });
 
 test("source anchors retain exact decoded JSON text, escaped field paths, and immutable identity", () => {
@@ -262,34 +269,37 @@ test("unknown IDs, altered excerpts, and stale source targets cannot become save
   assert.equal(citationFor(catalog[1], "case").exactExcerpt, "A primary breast tumor is documented.");
 });
 
-test("summary-only case and Policy citations are normalized and retained in their own saved catalogs", () => {
+test("request-message-only case and Policy citations are normalized and retained in their own saved catalogs", () => {
   const { input, output } = fixture();
-  input.documents.push(document("summary-evidence", "The denied claim line has a recorded adjustment."));
-  input.documents.push(document("summary-policy", "This panel clause applies to the service under review."));
+  input.documents.push(document("message-evidence", "The denied claim line has a recorded adjustment."));
+  input.documents.push(document("message-policy", "This panel clause applies to the service under review."));
   input.activeDocumentIds = input.documents.map((document) => document.id);
   const passages = buildSourceCatalog(input.documents);
-  const evidence = passages.find((passage) => passage.documentId === "summary-evidence");
-  const policy = passages.find((passage) => passage.documentId === "summary-policy");
-  const result = materializeAnalysis(withOutcome(output, {
-    summary: `Recorded evidence [1](#case:${evidence.policyCitationId}) and applicable clause [P1](#policy:${policy.evidenceCitationId}).`,
-  }), input, passages);
-  assert(result.summary.includes(`#case:${evidence.evidenceCitationId}`));
-  assert(result.summary.includes(`#policy:${policy.policyCitationId}`));
+  const evidence = passages.find((passage) => passage.documentId === "message-evidence");
+  const policy = passages.find((passage) => passage.documentId === "message-policy");
+  const result = materializeAnalysis({ policy: output.policy, outcome: {
+    type: "information_request",
+    message: `Please clarify the recorded evidence [1](#case:${evidence.policyCitationId}) under the applicable clause [P1](#policy:${policy.evidenceCitationId}).`,
+  } }, input, passages);
+  assert(result.message.includes(`#case:${evidence.evidenceCitationId}`));
+  assert(result.message.includes(`#policy:${policy.policyCitationId}`));
   assert.deepEqual(result.citations.find((citation) => citation.id === evidence.evidenceCitationId), citationFor(evidence, "case"));
   assert.deepEqual(result.policy.citations.find((citation) => citation.id === policy.policyCitationId), citationFor(policy, "policy"));
-  assert(result.policy.sourceDocumentIds.includes("summary-policy"));
+  assert(result.policy.sourceDocumentIds.includes("message-policy"));
 });
 
-test("summary references use the shared Markdown parser and invalid targets cannot be committed", () => {
+test("information-request messages use the shared Markdown parser and invalid targets cannot be committed", () => {
   const { input, output } = fixture();
-  input.documents.push(document("summary-only", "An additional source used only in the assessment summary."));
+  input.documents.push(document("message-only", "An additional source used only in the information request."));
   const passages = buildSourceCatalog(input.documents);
-  const passage = passages.find((item) => item.documentId === "summary-only");
-  const result = materializeAnalysis(withOutcome(output, { summary: `Additional [evidence][source].\n\n[source]: <#case:${passage.evidenceCitationId}>` }), input, passages);
+  const passage = passages.find((item) => item.documentId === "message-only");
+  const request = (message) => ({ policy: output.policy, outcome: { type: "information_request", message } });
+  const result = materializeAnalysis(request(`Please clarify this [evidence][source].\n\n[source]: <#case:${passage.evidenceCitationId}>`), input, passages);
   assert(result.citations.some((citation) => citation.id === passage.evidenceCitationId));
-  assert.throws(() => materializeAnalysis(withOutcome(output, { summary: "Unknown [source](#case:not-issued)." }), input, passages), /unknown source passage/);
-  assert.throws(() => validateAnalysisResult({ ...result, summary: "Unknown [source](#policy:not-issued)." }, input), /summary contains a citation outside/);
-  assert.throws(() => validateAnalysisResult({ ...result, summary: "Broken [source](#case:)." }, input), /summary contains a malformed/);
+  assert.throws(() => materializeAnalysis(request("Unknown [source](#case:not-issued)."), input, passages), /unknown source passage/);
+  assert.throws(() => validateAnalysisResult({ ...result, message: "Unknown [source](#policy:not-issued)." }, input), /message contains a citation outside/);
+  assert.throws(() => validateAnalysisResult({ ...result, message: "Broken [source](#case:)." }, input), /message contains a malformed/);
+  assert.throws(() => validateAnalysisResult({ ...result, message: null }, input), /required result format/u);
 });
 
 test("argument summaries and statements retain and normalize their own inline source references", () => {
@@ -597,7 +607,6 @@ test("Create Appeal Anyway requires a letter without fabricating a supported pat
   input.informationRequest = "Please provide the final receptor result.";
   const forced = withOutcome(output, {
     policyPaths: [],
-    summary: "The final receptor result is still unavailable.",
     letter: "Please allow the final receptor result to supplement this appeal. The supplied record does not yet establish the qualifying subtype.",
   });
   const result = materializeAnalysis(forced, input, catalog);

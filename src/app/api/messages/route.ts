@@ -5,6 +5,8 @@ import { Prisma } from "@/generated/prisma/client";
 import { ChatRunError, runChat, transcriptParts, transcriptText } from "@/lib/chat-run";
 import type { ChatEvent, Message } from "@/lib/chat-types";
 import { chatVersion, clearChat, saveExchange } from "@/lib/chat-store";
+import { AppealStoreError, saveDraft } from "@/lib/appeal-store";
+import { ChatToolError } from "@/lib/chat-tools";
 
 export const dynamic = "force-dynamic";
 
@@ -59,11 +61,12 @@ export async function POST(request: Request) {
     return Response.json({ error: "Send a valid JSON message." }, { status: 400 });
   }
 
-  const { content, requestId, caseId } = (body ?? {}) as Record<string, unknown>;
+  const { content, requestId, caseId, draftRevision: requestedDraftRevision } = (body ?? {}) as Record<string, unknown>;
   if (
     typeof content !== "string" || !content.trim() || content.trim().length > 10_000 ||
     typeof requestId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId) ||
-    (caseId !== undefined && (typeof caseId !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(caseId)))
+    (caseId !== undefined && (typeof caseId !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(caseId))) ||
+    (requestedDraftRevision !== undefined && (typeof requestedDraftRevision !== "number" || !Number.isSafeInteger(requestedDraftRevision) || requestedDraftRevision < 0))
   ) {
     return Response.json({ error: "Enter a message of up to 10,000 characters." }, { status: 400 });
   }
@@ -103,6 +106,20 @@ export async function POST(request: Request) {
 
           const version = await chatVersion(db, caseId);
           const context = caseId ? await caseContext(caseId) : undefined;
+          // A retry keeps its original baseline, so an edit already saved by an
+          // interrupted request cannot be applied a second time.
+          let draftRevision = requestedDraftRevision ?? context?.draftRevision;
+          const editDraft = caseId && context?.canEditDraft ? async (body: string) => {
+            abort.signal.throwIfAborted();
+            try {
+              const workspace = await saveDraft(caseId, body, draftRevision!);
+              draftRevision = workspace.draft.revision;
+              return { body: workspace.draft.body, revision: workspace.draft.revision };
+            } catch (error) {
+              if (error instanceof AppealStoreError) throw new ChatToolError(error.message);
+              throw error;
+            }
+          } : undefined;
           const recent = await db.message.findMany({ where: { caseId: caseId ?? null }, orderBy: { id: "desc" }, take: 50, select });
           const input: ResponseInputItem[] = recent.reverse().flatMap((message): ResponseInputItem[] =>
             message.role === "assistant" && Array.isArray(message.responseItems)
@@ -112,7 +129,7 @@ export async function POST(request: Request) {
           input.push({ role: "user", content: content.trim() });
 
           let result: ResponseInputItem[] | undefined;
-          for await (const event of runChat(input, { signal: abort.signal, requestId, caseContext: context })) {
+          for await (const event of runChat(input, { signal: abort.signal, requestId, caseContext: context?.text, editDraft })) {
             if (event.type === "result") result = event.items;
             else emit(event);
           }
@@ -171,36 +188,42 @@ export async function POST(request: Request) {
   });
 }
 
-async function caseContext(caseId: string): Promise<string> {
+async function caseContext(caseId: string) {
   const record = await db.case.findUnique({
     where: { id: caseId },
     include: {
       documents: { where: { active: true } },
       currentPolicy: { include: { documents: true } },
       latestRun: true,
-      draft: true,
+      draft: { include: { run: { select: { outputType: true } } } },
     },
   });
-  if (!record) throw new ChatRunError("The selected case no longer exists.");
+  if (!record?.draft) throw new ChatRunError("The selected case no longer exists.");
   const documents = [...new Map([
     ...record.documents, ...(record.currentPolicy?.documents ?? []),
   ].map((document) => [document.id, document])).values()];
   let remaining = 120_000;
-  return JSON.stringify({
-    title: record.title,
-    documents: documents.map((document) => {
-      const content = document.content.slice(0, Math.min(40_000, remaining));
-      remaining -= content.length;
-      return { id: document.id, name: document.name, content, truncated: content.length < document.content.length };
+  return {
+    draftRevision: record.draft.revision,
+    canEditDraft: record.draft.run?.outputType !== "information_request",
+    text: JSON.stringify({
+      title: record.title,
+      documents: documents.map((document) => {
+        const content = document.content.slice(0, Math.min(40_000, remaining));
+        remaining -= content.length;
+        return { id: document.id, name: document.name, content, truncated: content.length < document.content.length };
+      }),
+      policy: record.currentPolicy && {
+        id: record.currentPolicy.id, scope: record.currentPolicy.scope,
+        tree: record.currentPolicy.tree, citations: record.currentPolicy.citations,
+      },
+      assessment: record.latestRun && {
+        outputType: record.latestRun.outputType, assessment: record.latestRun.assessment,
+        message: record.latestRun.outputType === "information_request" ? record.latestRun.message : null,
+        policyPaths: record.latestRun.policyPaths, citations: record.latestRun.citations,
+      },
+      workingDraft: record.draft.body,
+      draftRevision: record.draft.revision,
     }),
-    policy: record.currentPolicy && {
-      id: record.currentPolicy.id, scope: record.currentPolicy.scope,
-      tree: record.currentPolicy.tree, citations: record.currentPolicy.citations,
-    },
-    assessment: record.latestRun && {
-      assessment: record.latestRun.assessment, summary: record.latestRun.summary,
-      policyPaths: record.latestRun.policyPaths, citations: record.latestRun.citations,
-    },
-    workingDraft: record.draft?.body,
-  });
+  };
 }

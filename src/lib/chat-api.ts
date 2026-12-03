@@ -98,7 +98,7 @@ export async function deleteChat(signal?: AbortSignal, caseId?: string): Promise
 }
 
 export async function streamMessage(
-  payload: { content: string; requestId: string; caseId?: string },
+  payload: { content: string; requestId: string; caseId?: string; draftRevision?: number },
   onUpdate: (update: ChatUpdate) => void,
   signal?: AbortSignal,
 ): Promise<Message[]> {

@@ -15,11 +15,13 @@ The app provides a case workspace with chat alongside it. It turns a collection 
    | `Case` | ID, title, active document relations, current Policy reference, latest Run reference. |
    | `Document` | ID, case relation, name, format, immutable content, content hash, provenance, active flag, creation time, optional replaced-document reference. |
    | `Policy` | ID, exact source-document relations, scope, cited rule summary, rule tree, policy citation catalog, interpretation model and prompt version, creation time. |
-   | `Run` | ID, case relation, unique request ID, Policy reference, exact input-document relations, previous Run reference, optional input ArchivedVersion reference, output type (`appeal` or `information_request`), PolicyPaths, case-evidence citation catalog, overall assessment and summary, model and prompt version, creation time. |
+   | `Run` | ID, case relation, unique request ID, Policy reference, exact input-document relations, previous Run reference, optional input ArchivedVersion reference, output type (`appeal` or `information_request`), PolicyPaths, case-evidence citation catalog, overall assessment, nullable information-request message, model and prompt version, creation time. |
    | `Draft` | Current output per case: text, originating Run reference, revision number, updated time. Appeal text is editable; information requests are read-only. |
    | `ArchivedVersion` | Immutable appeal or information-request text, originating Run reference, output/checkpoint kind, creation time, optional approval timestamp for letters. |
 
    These are ordinary relational records. Nested rule trees, paths, and citation catalogs use JSON columns with explicit TypeScript types and matching runtime validation schemas. IDs and relationships outside those structures use normal database columns and relations.
+
+   `Run.message` maps to the existing database column `summary` using Prisma's `@map("summary")`. The migration only makes that column nullable, retaining its name and stored values while the deployed client still queries it. Application objects and APIs expose `message`.
 
    Save a Run only after its output validates successfully. Do not initially add execution `status`, `reason`, or `changeSummary` fields. Execution progress and errors belong in the request and interface. Existing chat messages remain separate from authoritative case records.
 
@@ -51,7 +53,7 @@ The app provides a case workspace with chat alongside it. It turns a collection 
 
    Each Policy has an ID, scope, cited summary, source citation references, and a compact rule tree. Nodes have unique IDs, short descriptions, and policy citation references. A node is either a condition or an `all`/`any` group with children. Group descriptions name the relationship; condition descriptions state the requirement. Policy nodes contain no patient-specific truth assessments.
 
-   In the Arguments tab, an appeal shows the Policy section directly below the determination and before the case-specific assessment. An information request shows the Policy without a determination or assessment. The section is one bordered disclosure, initially expanded, whose body displays only `Policy.summary` with clickable policy citations. The Policy heading and surrounding border mark its boundaries; clicking the heading collapses or reopens the entire summary. Do not display scope metadata, the rule tree, or nested `all`/`any` controls there. The stored tree remains available to validate the PolicyPaths.
+   In the Arguments tab, an appeal shows a Policy section directly below the determination and before the case-specific supporting evidence. An information request shows the same Policy section without a determination. It is one bordered disclosure, initially expanded, whose body displays only `Policy.summary` with clickable policy citations. The Policy heading and surrounding border mark its boundaries; clicking the heading collapses or reopens the entire policy explanation. Do not display a separate overall case assessment section, scope metadata, the rule tree, or nested `all`/`any` controls there. The stored tree remains available to validate the PolicyPaths.
 
    Preserve the source's logical relationships without expanding them into every possible qualifying combination. Do not turn recommendations into mandatory requirements. In the supplied policy, strongly recommended counseling must not become an invented eligibility gate.
 
@@ -61,15 +63,17 @@ The app provides a case workspace with chat alongside it. It turns a collection 
 
    A PolicyPath is an independently sufficient affirmative argument that the case meets the applicable rule. Store an ID, `policyId`, argument summary, and an array of supported blocks. Each block contains a `conditionId`, a case-specific statement, and evidence citation IDs.
 
+   Display each PolicyPath below the policy explanation under Summary, or Summary 1, Summary 2, and so on when there are multiple paths. Each path's summary introduces its case-specific proof. Render each entire block statement and its evidence citations together in one numbered, bordered block. Number blocks from one within each path. A statement can contain a bold topic sentence followed by explanatory paragraphs; those remain Markdown within the same `statement`, without separate stored heading or explanation fields.
+
    Every path must satisfy shared requirements and relevant exclusions alongside its chosen alternative. Missing, conflicting, or ambiguous evidence cannot be treated as establishing a condition. Return only materially distinct arguments worth using in the appeal; do not enumerate combinations or duplicate a path because several documents support it.
 
    Paths reference the immutable Policy's condition IDs. The Run owns a separate case-evidence citation catalog, using the same document ID, location, and exact-excerpt structure. Policy citation IDs resolve through the Policy; case-evidence IDs resolve through the Run. The two catalogs have separate namespaces.
 
    Order paths strongest first. The drafting prompt determines whether to use one central argument or include additional independently valid arguments. For the supplied panel claim, the supported main argument is the primary tumor plus triple-negative subtype. The BRCA1/BRCA2 age-65 rule cannot become an independent argument for the billed multigene panel.
 
-   An empty path array is valid. The Run's overall assessment and summary distinguish insufficient evidence from an unsupported argument. Failure to establish one route does not prove that all alternatives fail. If no applicable Policy can be identified, allow an unclear result with no Policy reference and no paths rather than inventing a Policy.
+   An empty path array is valid for an information request or an explicitly requested appeal that acknowledges unresolved evidence. An information request stores an unclear assessment and the user-facing request in `Run.message`; an appeal has a null message. Failure to establish one route does not prove that all alternatives fail. If no applicable Policy can be identified, allow an unclear result with no Policy reference and no paths rather than inventing a Policy.
 
-   Do not also store a duplicate findings collection, criteria array, question table, or review-record table. Material uncertainties can be explained in the overall assessment. Additional evidence enters the case through uploaded source documents.
+   Do not also store a duplicate findings collection, criteria array, question table, or review-record table. Explain material uncertainties in the information-request message, or in the letter when the reviewer chooses Create Appeal Anyway. Additional evidence enters the case through uploaded source documents.
 
 7. Manual analysis and reanalysis
 
@@ -79,10 +83,10 @@ The app provides a case workspace with chat alongside it. It turns a collection 
 
    One bounded model/tool operation produces either an appeal or an information request, plus the Policy if needed. OpenAI receives an object with a shared `policy` field and an `outcome` that follows exactly one of two strict schemas:
 
-   - `appeal`: `type`, a determination in `summary`, supported `policyPaths`, and a nonempty `letter`. During normal analysis, at least one independently sufficient PolicyPath must support the determination to submit an appeal.
+   - `appeal`: `type`, supported `policyPaths`, and a nonempty `letter`. During normal analysis, at least one independently sufficient PolicyPath must support the determination to submit an appeal. There is no separate overall appeal summary.
    - `information_request`: `type` and a cited, user-facing `message`. This schema has no letter, PolicyPaths, or assessment enum. The model explains what prevents a determination and what information it needs. Missing evidence, contradictory records, and other uncertainties are prose, with no hard-coded reason categories.
 
-   The application derives the persisted Run's assessment from the chosen outcome and its supported paths. A normal appeal maps to `supported`; an information request maps to `unclear`, empty paths, a null letter, and the message as its summary. Do not let the provider emit contradictory combinations such as an information request with a provisional letter or a separate `not_supported` assessment that still generates an appeal. Existing historical assessments remain readable.
+   The application derives the persisted Run's assessment from the chosen outcome and its supported paths. A normal appeal maps to `supported` and a null `Run.message`; an information request maps to `unclear`, empty paths, a null letter, and its request text in `Run.message`. Do not let the provider emit contradictory combinations such as an information request with a provisional letter or a separate `not_supported` assessment that still generates an appeal. Existing historical assessments remain readable.
 
    The middle panel displays the request centrally with a **Create Appeal Anyway** button. The request is automatically retained as a history output. Its action is available only while it remains the case's latest current output, including when viewing that current request through history. Older requests show the same text and a disabled action. Requests have no letter editor, approval, manual letter archive, letter download, or restore-as-letter action.
 

@@ -7,10 +7,15 @@ import { ChatResetError, deleteChat, requestMessages, streamMessage } from "@/li
 import type { ChatPart, ChatUpdate, Message } from "@/lib/chat-types";
 
 type Preview = { user: string; parts: ChatPart[]; incomplete: boolean };
+type ChatCallbacks = {
+  beforeSend?: () => Promise<number | undefined>;
+  onDraftUpdated?: () => void;
+};
+type ChatRequest = { content: string; id: string; draftRevision?: number };
 type CachedConversation = {
   messages: Message[] | null;
   draft: string;
-  request: { content: string; id: string } | null;
+  request: ChatRequest | null;
 };
 
 // Keep conversation data in this browser tab without persisting it to storage.
@@ -38,11 +43,11 @@ function updatedParts(parts: ChatPart[], update: Exclude<ChatUpdate, { type: "st
   return index === -1 ? [...parts, next] : parts.map((part, i) => i === index ? next : part);
 }
 
-export function SharedChat({ caseId, active = true }: { caseId?: string; active?: boolean }) {
-  return <Conversation key={caseId === undefined ? "shared" : `case:${caseId}`} caseId={caseId} active={active} />;
+export function SharedChat({ caseId, active = true, ...callbacks }: { caseId?: string; active?: boolean } & ChatCallbacks) {
+  return <Conversation key={caseId === undefined ? "shared" : `case:${caseId}`} caseId={caseId} active={active} {...callbacks} />;
 }
 
-function Conversation({ caseId, active }: { caseId?: string; active: boolean }) {
+function Conversation({ caseId, active, beforeSend, onDraftUpdated }: { caseId?: string; active: boolean } & ChatCallbacks) {
   const [cached] = useState(() => cachedConversation(caseId));
   const [messages, setMessages] = useState<Message[]>(cached.messages ?? []);
   const [draft, setDraft] = useState(cached.draft);
@@ -172,12 +177,24 @@ function Conversation({ caseId, active }: { caseId?: string; active: boolean }) 
     setSendError("");
     setStreamStatus("Thinking…");
 
+    let requestStarted = false;
     try {
-      const history = await streamMessage({ content, requestId: request.current.id, caseId }, (update) => {
+      const draftRevision = await beforeSend?.();
+      controller.signal.throwIfAborted();
+      // Retries keep the original baseline even if an interrupted reply already edited the draft.
+      if (request.current.draftRevision === undefined && draftRevision !== undefined) {
+        request.current = { ...request.current, draftRevision };
+        cacheConversation(caseId, { request: request.current });
+      }
+      requestStarted = true;
+      const history = await streamMessage({ content, requestId: request.current.id, caseId, draftRevision: request.current.draftRevision }, (update) => {
         if (controller.signal.aborted || activeSend.current !== controller) return;
         if (update.type === "status") {
           setStreamStatus(update.message);
         } else {
+          if (update.type === "tool" && update.part.name === "Edit draft" && update.part.status === "completed") {
+            onDraftUpdated?.();
+          }
           setPreview((current) => current ? { ...current, parts: updatedParts(current.parts, update) } : current);
           setStreamStatus(update.type === "tool" && (update.part.status === "preparing" || update.part.status === "running")
             ? `${update.part.status === "preparing" ? "Preparing" : "Running"} ${update.part.name.toLowerCase()}…`
@@ -200,6 +217,8 @@ function Conversation({ caseId, active }: { caseId?: string; active: boolean }) 
       setPreview((current) => current?.parts.length ? { ...current, incomplete: true } : null);
       setSendError(error instanceof Error ? error.message : "Couldn't send your message. Please try again.");
     } finally {
+      // A draft save can commit even if its tool acknowledgement never reaches the browser.
+      if (requestStarted) onDraftUpdated?.();
       if (activeSend.current === controller) {
         sending.current = false;
         activeSend.current = null;

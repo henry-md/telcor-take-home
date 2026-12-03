@@ -74,12 +74,21 @@ function pendingWorkspace(record: AppealCase): CaseWorkspace {
   };
 }
 
-function CaseChat({ caseId, active, resetting }: { caseId: string; active: boolean; resetting: boolean }) {
+function CaseChat({ caseId, active, resetting, store }: { caseId: string; active: boolean; resetting: boolean; store: ReturnType<typeof createCaseWorkspaceStore> }) {
   const [opened, setOpened] = useState(active);
   if (active && !opened) setOpened(true);
   return <div className={active ? "min-h-0 flex-1" : "hidden"}>
     {resetting ? <p role="status" className="p-5 text-sm text-zinc-500">Resetting database…</p>
-      : opened ? <SharedChat caseId={caseId} active={active} /> : null}
+      : opened ? <SharedChat caseId={caseId} active={active}
+        beforeSend={async () => {
+          const snapshot = await store.flush(caseId);
+          if (!snapshot) throw new Error("The case is no longer available. Reload before sending.");
+          return snapshot.draft.revision;
+        }}
+        onDraftUpdated={() => {
+          store.invalidate(caseId);
+          void store.refresh(caseId).catch(() => {});
+        }} /> : null}
   </div>;
 }
 
@@ -457,7 +466,7 @@ export function CaseWorkspaceView() {
         <nav className="flex shrink-0 gap-5 overflow-x-auto border-b border-zinc-200 px-5 lg:min-h-[var(--workspace-toolbar-height,49px)]" aria-label="Case panels">
           {(["sources", "arguments", "history", "chat"] as const).map((item) => <button key={item} type="button" className={`min-h-12 shrink-0 border-b-2 text-sm capitalize ${pane === item ? "border-zinc-900 font-medium" : "border-transparent text-zinc-500 hover:border-zinc-200 hover:text-zinc-900"}`} aria-current={pane === item ? "page" : undefined} onClick={() => setPane(item)}>{item}</button>)}
         </nav>
-        {!caseLoading ? <CaseChat key={`chat:${workspace.case.id}`} caseId={workspace.case.id} active={pane === "chat"} resetting={busy === "reseed"} /> : null}
+        {!caseLoading ? <CaseChat key={`chat:${workspace.case.id}`} caseId={workspace.case.id} active={pane === "chat"} resetting={busy === "reseed"} store={store} /> : null}
         {pane === "sources" && !caseLoading ? <SourcePanel key={workspace.case.id} workspace={workspace} sourceId={sourceId} citation={citation} busy={busy !== null || conflict} readOnly={!!runningTask} onError={setError}
           onSelect={(id) => { setSourceId(id); setCitation(null); }} onImport={(input) => importSource(workspace.case.id, input)}
           onRemove={(id) => perform("remove", (snapshot) => removeDocument(snapshot.case.id, id))} /> : null}
