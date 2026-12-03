@@ -10,7 +10,7 @@ export function MissingInformation({ body, disabled, onCreateAppeal, onCitation 
     <div className="mx-auto flex min-h-full w-full max-w-xl flex-col items-start justify-center gap-6">
       <h2 className="text-base font-medium">More information needed</h2>
       <AppealMarkdown body={body} onCitation={onCitation} />
-      <button type="button" className="min-h-9 border border-zinc-900 bg-zinc-900 px-3 text-sm text-white hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-40" disabled={disabled} onClick={onCreateAppeal}>Create Appeal Anyway</button>
+      <button type="button" className="min-h-9 rounded-md border border-zinc-900 bg-zinc-900 px-3.5 text-sm font-medium text-white shadow-xs hover:border-zinc-700 hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-40" disabled={disabled} onClick={onCreateAppeal}>Create Appeal Anyway</button>
     </div>
   </div>;
 }

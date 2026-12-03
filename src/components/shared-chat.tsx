@@ -251,7 +251,6 @@ function Conversation({ caseId, active }: { caseId?: string; active: boolean }) 
                 ? "ml-auto w-fit max-w-[90%] rounded-lg bg-zinc-100 px-4 py-3"
                 : "pr-2"}
             >
-              <p className="mb-1 text-sm font-medium text-zinc-500">{message.role === "user" ? "User" : "Assistant"}</p>
               {message.role === "assistant" && message.parts?.length ? <ChatParts parts={message.parts} /> : (
                 <p className="text-base leading-7 whitespace-pre-wrap [overflow-wrap:anywhere]">{message.content}</p>
               )}
@@ -261,15 +260,11 @@ function Conversation({ caseId, active }: { caseId?: string; active: boolean }) 
           {visiblePreview ? (
             <>
               <article aria-label="User message" className="ml-auto w-fit max-w-[90%] rounded-lg bg-zinc-100 px-4 py-3">
-                <p className="mb-1 text-sm font-medium text-zinc-500">User</p>
                 <p className="text-base leading-7 whitespace-pre-wrap [overflow-wrap:anywhere]">{visiblePreview.user}</p>
               </article>
               {visiblePreview.parts.length ? (
                 <article aria-label={visiblePreview.incomplete ? "Incomplete assistant response" : "Assistant message"} className="pr-2">
-                  <div className="mb-1 flex items-baseline gap-3 text-sm font-medium text-zinc-500">
-                    <p>Assistant</p>
-                    {visiblePreview.incomplete ? <p>Incomplete response</p> : null}
-                  </div>
+                  {visiblePreview.incomplete ? <p className="mb-1 text-sm font-medium text-zinc-500">Incomplete response</p> : null}
                   <ChatParts parts={visiblePreview.parts} interrupted={visiblePreview.incomplete} />
                 </article>
               ) : null}
@@ -290,7 +285,7 @@ function Conversation({ caseId, active }: { caseId?: string; active: boolean }) 
         ) : null}
         {sendError ? <p className="mb-3 text-sm text-red-700" role="alert">{sendError}</p> : null}
 
-        <form className="rounded-lg border border-zinc-300 p-3 focus-within:border-zinc-500" onSubmit={(event) => {
+        <form className="rounded-lg border border-zinc-200 bg-white p-3 shadow-xs focus-within:border-zinc-400 focus-within:ring-2 focus-within:ring-zinc-100" onSubmit={(event) => {
           event.preventDefault();
           void sendMessage();
         }}>

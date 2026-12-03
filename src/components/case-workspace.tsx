@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import Fuse from "fuse.js";
 import type { AppealCase, CaseWorkspace, Citation, DocumentInput } from "@/lib/appeal-types";
 import {
   AppealApiError, addDocument, archiveDraft,
@@ -19,7 +20,7 @@ import { MissingInformation } from "./missing-information";
 import { createCaseWorkspaceStore } from "@/lib/case-workspace-store";
 
 type Pane = "sources" | "arguments" | "history" | "chat";
-const link = "text-sm underline underline-offset-4 disabled:cursor-not-allowed disabled:opacity-40";
+const link = "text-sm underline decoration-zinc-300 underline-offset-4 hover:decoration-zinc-900 disabled:cursor-not-allowed disabled:opacity-40";
 const message = (cause: unknown) => cause instanceof Error ? cause.message : "The request failed. Please try again.";
 
 const desktopQuery = "(min-width: 1024px)";
@@ -38,26 +39,29 @@ function WorkspacePanels({ children }: { children: [ReactNode, ReactNode, ReactN
   useLayoutEffect(() => {
     const group = element.current;
     const toolbar = group?.querySelector<HTMLElement>("[data-letter-toolbar-content]");
-    if (!desktop || !group || !toolbar) return;
+    const panel = toolbar?.closest<HTMLElement>("[data-panel]");
+    if (!desktop || !group || !toolbar || !panel) return;
     const alignToolbars = () => {
-      group.style.setProperty("--workspace-toolbar-height", `${Math.max(48, toolbar.getBoundingClientRect().height) + 1}px`);
+      const height = panel.getBoundingClientRect().width > 0 ? toolbar.getBoundingClientRect().height : 48;
+      group.style.setProperty("--workspace-toolbar-height", `${Math.max(48, height) + 1}px`);
     };
     const observer = new ResizeObserver(alignToolbars);
     observer.observe(toolbar);
+    observer.observe(panel);
     alignToolbars();
     return () => observer.disconnect();
   }, [desktop]);
 
   return <ResizablePanelGroup id="case-workspace-panels" elementRef={element} orientation="horizontal" disabled={!desktop} className="workspace-panels flex-1">
-    <ResizablePanel id="cases-panel" defaultSize="220px" minSize={desktop ? "180px" : 0} groupResizeBehavior="preserve-pixel-size" className="min-h-0 lg:h-full">
+    <ResizablePanel id="cases-panel" defaultSize="220px" minSize={desktop ? "180px" : 0} collapsible={desktop} collapsedSize="0%" groupResizeBehavior="preserve-pixel-size" className="min-h-0 lg:h-full">
       {children[0]}
     </ResizablePanel>
     <ResizableHandle id="cases-resize-handle" aria-label="Resize Cases panel" disabled={!desktop} withHandle />
-    <ResizablePanel id="letter-panel" minSize={desktop ? "320px" : 0} className="min-h-0 lg:h-full">
+    <ResizablePanel id="letter-panel" minSize={desktop ? "320px" : 0} collapsible={desktop} collapsedSize="0%" className="min-h-0 lg:h-full">
       {children[1]}
     </ResizablePanel>
     <ResizableHandle id="review-resize-handle" aria-label="Resize review panel" disabled={!desktop} withHandle />
-    <ResizablePanel id="review-panel" defaultSize="440px" minSize={desktop ? "320px" : 0} groupResizeBehavior="preserve-pixel-size" className="min-h-0 lg:h-full">
+    <ResizablePanel id="review-panel" defaultSize="440px" minSize={desktop ? "320px" : 0} collapsible={desktop} collapsedSize="0%" groupResizeBehavior="preserve-pixel-size" className="min-h-0 lg:h-full">
       {children[2]}
     </ResizablePanel>
   </ResizablePanelGroup>;
@@ -83,6 +87,11 @@ export function CaseWorkspaceView() {
   const [store] = useState(() => createCaseWorkspaceStore());
   const sessions = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot);
   const [cases, setCases] = useState<AppealCase[]>([]);
+  const [caseQuery, setCaseQuery] = useState("");
+  const caseSearch = useMemo(() => new Fuse(cases, {
+    keys: ["title"], threshold: 0.4, ignoreLocation: true, ignoreDiacritics: true,
+  }), [cases]);
+  const matchingCases = caseQuery.trim() ? caseSearch.search(caseQuery.trim()).map(({ item }) => item) : cases;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = useRef<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -326,7 +335,9 @@ export function CaseWorkspaceView() {
     }).catch(() => {}).finally(() => { action.current = null; if (mounted.current) setBusy(null); });
   }
 
-  if (loading) return <main className="p-6 text-sm text-zinc-500">Loading case…</main>;
+  if (loading) return <main className="grid min-h-dvh place-items-center bg-white">
+    <span role="status" aria-label="Loading case" className="size-7 rounded-full border-2 border-zinc-200 border-t-zinc-600 motion-safe:animate-spin" />
+  </main>;
   if (!workspace) return <main className="p-6">
     <h1 className="text-lg font-medium">Telcor</h1>
     <p className="mt-6 text-sm" role="alert">{error || "No cases available."}</p>
@@ -355,7 +366,7 @@ export function CaseWorkspaceView() {
   return <main className="flex min-h-dvh flex-col bg-white lg:h-dvh lg:min-h-0">
     <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-zinc-200 px-5 py-4 sm:px-7">
       <div className="flex min-w-0 items-baseline gap-4">
-        <h1 className="text-base font-medium">Telcor</h1>
+        <h1 className="text-base font-semibold tracking-tight">Telcor</h1>
         <p className="truncate text-sm text-zinc-500">{workspace.case.title}</p>
       </div>
       <div className="flex items-center gap-3">
@@ -370,7 +381,7 @@ export function CaseWorkspaceView() {
             <path d="M3 21v-5h5" />
           </svg>
         </button>
-        <button type="button" className="min-h-9 border border-zinc-900 bg-zinc-900 px-3 text-sm text-white hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-40" disabled={disabled || conflict || !workspace.case.activeDocumentIds.length} onClick={() => void analyze()}>
+        <button type="button" className="min-h-9 rounded-md border border-zinc-900 bg-zinc-900 px-3.5 text-sm font-medium text-white shadow-xs hover:border-zinc-700 hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-40" disabled={disabled || conflict || !workspace.case.activeDocumentIds.length} onClick={() => void analyze()}>
           {runningTask ? "Analyzing…" : busy === "prepare-analysis" ? "Saving…" : workspace.run ? "Reanalyze" : "Analyze"}
         </button>
       </div>
@@ -381,11 +392,20 @@ export function CaseWorkspaceView() {
       {caseLoading ? <button type="button" className={link} disabled={busy !== null} onClick={() => void store.refresh(workspace.case.id).catch(() => {})}>Retry loading</button> : conflict ? <button type="button" className={link} disabled={disabled} onClick={reloadSaved}>Reload saved draft</button> : <button type="button" className={link} disabled={disabled} onClick={() => setError("")}>Dismiss</button>}
     </div> : null}
     <WorkspacePanels>
-      <aside className="min-w-0 border-b border-zinc-200 lg:h-full lg:overflow-y-auto lg:border-b-0" aria-label="Cases">
+      <aside className="min-w-0 border-b border-zinc-200 bg-zinc-50/70 lg:h-full lg:overflow-y-auto lg:border-b-0" aria-label="Cases">
         <h2 className="px-5 pt-4 pb-2 text-sm font-medium">Cases</h2>
-        <nav className="flex gap-1 overflow-x-auto px-2 pb-3 lg:flex-col lg:overflow-x-visible" aria-label="Case navigation">
-          {cases.map((item) => <button key={item.id} type="button"
-            className={`min-h-10 shrink-0 px-3 py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-40 lg:shrink ${item.id === workspace.case.id ? "bg-zinc-100" : "hover:bg-zinc-50"}`}
+        <div className="relative mx-2 mb-2">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-zinc-400">
+            <circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" />
+          </svg>
+          <input type="search" aria-label="Search cases" placeholder="Search cases…" value={caseQuery}
+            onChange={(event) => setCaseQuery(event.target.value)}
+            onKeyDown={(event) => { if (event.key === "Escape") setCaseQuery(""); }}
+            className="min-h-10 w-full min-w-0 rounded-md border border-zinc-200 bg-white py-2 pr-3 pl-9 text-sm outline-none placeholder:text-zinc-400" />
+        </div>
+        <nav className="flex gap-1 overflow-x-auto px-2 pt-1 pb-3 lg:flex-col lg:overflow-x-visible" aria-label="Case navigation">
+          {matchingCases.map((item) => <button key={item.id} type="button"
+            className={`min-h-10 shrink-0 rounded-md px-3 py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-40 lg:shrink ${item.id === workspace.case.id ? "bg-white font-medium text-zinc-900 shadow-xs ring-1 ring-zinc-200/80 ring-inset" : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"}`}
             aria-current={item.id === workspace.case.id ? "page" : undefined}
             disabled={busy !== null}
             onPointerEnter={() => void store.prefetch([item.id])}
@@ -393,6 +413,7 @@ export function CaseWorkspaceView() {
             onClick={() => selectCase(item.id)}>
             {item.title}
           </button>)}
+          {!matchingCases.length ? <p role="status" className="px-3 py-2 text-sm text-zinc-500">No matching cases.</p> : null}
         </nav>
       </aside>
       <section ref={outputArea} className="flex min-h-[65vh] min-w-0 flex-col lg:h-full lg:min-h-0" aria-label={informationRequest ? "Information request" : "Appeal letter"}>
@@ -434,7 +455,7 @@ export function CaseWorkspaceView() {
 
       <aside ref={reviewArea} className="flex min-h-[60vh] min-w-0 flex-col border-t border-zinc-200 lg:h-full lg:min-h-0 lg:border-t-0" aria-label="Case review">
         <nav className="flex shrink-0 gap-5 overflow-x-auto border-b border-zinc-200 px-5 lg:min-h-[var(--workspace-toolbar-height,49px)]" aria-label="Case panels">
-          {(["sources", "arguments", "history", "chat"] as const).map((item) => <button key={item} type="button" className={`min-h-12 shrink-0 border-b text-sm capitalize ${pane === item ? "border-zinc-900" : "border-transparent text-zinc-500"}`} aria-current={pane === item ? "page" : undefined} onClick={() => setPane(item)}>{item}</button>)}
+          {(["sources", "arguments", "history", "chat"] as const).map((item) => <button key={item} type="button" className={`min-h-12 shrink-0 border-b-2 text-sm capitalize ${pane === item ? "border-zinc-900 font-medium" : "border-transparent text-zinc-500 hover:border-zinc-200 hover:text-zinc-900"}`} aria-current={pane === item ? "page" : undefined} onClick={() => setPane(item)}>{item}</button>)}
         </nav>
         {!caseLoading ? <CaseChat key={`chat:${workspace.case.id}`} caseId={workspace.case.id} active={pane === "chat"} resetting={busy === "reseed"} /> : null}
         {pane === "sources" && !caseLoading ? <SourcePanel key={workspace.case.id} workspace={workspace} sourceId={sourceId} citation={citation} busy={busy !== null || conflict} readOnly={!!runningTask} onError={setError}

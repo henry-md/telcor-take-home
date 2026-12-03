@@ -30,7 +30,7 @@ export function PolicyReview({ run, policy, onCitation, onRebuild, busy }: {
   if (!run) return <p className="text-sm text-zinc-500">No analysis yet.</p>;
   return <div className="space-y-6">
     {run.outputType !== "information_request" ? <p className="text-sm font-medium">Determination: {run.assessment === "supported" ? "Send Appeal" : run.assessment === "unclear" ? "Missing Information" : "Appeal Not Supported"}</p> : null}
-    {policy ? <details key={policy.id} aria-label="Policy" open className="group overflow-hidden rounded-lg border border-zinc-300">
+    {policy ? <details key={policy.id} aria-label="Policy summary" open className="group overflow-hidden rounded-lg border border-zinc-300">
       <summary className="flex cursor-pointer list-none items-center justify-between gap-3 bg-zinc-50 px-4 py-3 text-sm font-medium focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-zinc-500 [&::-webkit-details-marker]:hidden">
         <span>Policy</span>
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4 shrink-0 text-zinc-500 transition-transform group-open:rotate-90"><path d="m9 5 7 7-7 7" /></svg>
@@ -40,19 +40,18 @@ export function PolicyReview({ run, policy, onCitation, onRebuild, busy }: {
           : <p className="text-sm text-zinc-500">Rebuild the policy to generate its summary.</p>}
       </div>
     </details> : null}
-    {run.outputType !== "information_request" ? <div>
-      <h3 className="text-sm font-medium">Summary</h3>
-      <div className="mt-2 [&_.appeal-prose]:text-sm [&_.appeal-prose]:leading-6"><AppealMarkdown body={run.summary} onCitation={onCitation} /></div>
-    </div> : null}
     {run.policyPaths.map((path, index) => <section key={path.id}>
-      <h3 className="text-sm font-medium">{run.policyPaths.length > 1 ? `Argument ${index + 1}` : "Argument"}</h3>
+      <h3 className="text-sm font-medium">{run.policyPaths.length > 1 ? `Summary ${index + 1}` : "Summary"}</h3>
       <div className="mt-2 [&_.appeal-prose]:text-sm [&_.appeal-prose]:leading-6"><AppealMarkdown body={path.summary} onCitation={onCitation} /></div>
-      <ul className="mt-2 space-y-3">
-        {path.blocks.map((block, blockIndex) => <li key={`${block.conditionId}-${blockIndex}`} className="text-sm leading-6 [&_.appeal-prose]:text-sm [&_.appeal-prose]:leading-6 [&_.appeal-prose_p]:mb-2">
-          <AppealMarkdown body={block.statement} onCitation={onCitation} />
-          <CitationLinks ids={block.evidenceCitationIds} catalog={run.citations} namespace="case" onCitation={onCitation} />
+      <ol role="list" aria-label="Supporting evidence" className="mt-3 space-y-3">
+        {path.blocks.map((block, blockIndex) => <li key={`${block.conditionId}-${blockIndex}`} className="flex items-start gap-3 rounded-md border border-zinc-200 p-4 text-sm leading-6">
+          <span aria-hidden="true" className="shrink-0 font-medium text-zinc-500">{blockIndex + 1}.</span>
+          <div className="min-w-0 flex-1 [&_.appeal-prose]:text-sm [&_.appeal-prose]:leading-6 [&_.appeal-prose_p]:mb-2">
+            <AppealMarkdown body={block.statement} onCitation={onCitation} />
+            <CitationLinks ids={block.evidenceCitationIds} catalog={run.citations} namespace="case" onCitation={onCitation} />
+          </div>
         </li>)}
-      </ul>
+      </ol>
     </section>)}
     {policy ? <button type="button" className="text-sm underline underline-offset-4 disabled:opacity-40" disabled={busy} onClick={onRebuild}>Rebuild policy and reanalyze</button> : null}
   </div>;

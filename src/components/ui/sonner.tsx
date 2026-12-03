@@ -11,7 +11,7 @@ export function Toaster(props: ToasterProps) {
     offset={20}
     mobileOffset={12}
     gap={12}
-    style={{ "--width": "384px", "--border-radius": "12px", fontFamily: "Arial, Helvetica, sans-serif" } as CSSProperties}
+    style={{ "--width": "384px", "--border-radius": "12px", fontFamily: "inherit" } as CSSProperties}
     toastOptions={{
       closeButtonAriaLabel: "Dismiss analysis notification",
       classNames: {

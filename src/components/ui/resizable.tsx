@@ -1,13 +1,22 @@
 "use client";
 
+import { useState } from "react";
 import { Group, Panel, Separator, type GroupProps, type PanelProps, type SeparatorProps } from "react-resizable-panels";
 
 export function ResizablePanelGroup({ className, ...props }: GroupProps) {
-  return <Group data-slot="resizable-panel-group" className={`min-h-0 min-w-0 ${className ?? ""}`} {...props} />;
+  return <Group data-slot="resizable-panel-group" className={`relative min-h-0 min-w-0 ${className ?? ""}`} {...props} />;
 }
 
-export function ResizablePanel(props: PanelProps) {
-  return <Panel data-slot="resizable-panel" {...props} />;
+export function ResizablePanel({ className, collapsible, inert, onResize, ...props }: PanelProps) {
+  const [collapsed, setCollapsed] = useState(false);
+  const hidden = collapsible && collapsed;
+
+  return <Panel data-slot="resizable-panel" {...props} collapsible={collapsible} inert={inert || hidden}
+    className={`${hidden ? "invisible" : ""} ${className ?? ""}`}
+    onResize={(size, id, previousSize) => {
+      setCollapsed(size.asPercentage === 0);
+      onResize?.(size, id, previousSize);
+    }} />;
 }
 
 export function ResizableHandle({ withHandle, className, ...props }: SeparatorProps & { withHandle?: boolean }) {
