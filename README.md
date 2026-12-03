@@ -49,7 +49,7 @@ The Cases panel selects the working case. The initial Maria L. Santos case loads
 
 Analysis continues while you switch cases or review panels. Other cases stay editable; the case being analyzed remains available to read. Dismissible notifications appear at the bottom right when analysis starts and stops. Completion shows elapsed time as minutes and seconds. Click a notification to open that case's analysis; finishing never switches cases automatically. Dismissing a running notice does not cancel the request.
 
-The circular arrows beside Analyze reseed every case, clearing analyses, policies, letters, history, and all chats while keeping the cases and source documents. Analyze then creates the first analysis. Reseeding is available after running analyses finish.
+The circular arrows beside Analyze restore the sample case's original files and clear all analyses, policies, letters, history, and chats. Reseeding keeps cases and uploaded documents. It's available after running analyses finish.
 
 The working letter saves every second while changed. In **Preview**, each citation opens and highlights the supporting passage in **Sources**. **Archive version** creates a separate immutable checkpoint. **History** opens the exact saved letter with its original citations; **Restore** brings it back into the working editor. The **Download letter** icon exports Markdown with the cited source excerpts as footnotes.
 

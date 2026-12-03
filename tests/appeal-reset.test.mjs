@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { reseedCases } from "../src/lib/appeal-reset.ts";
+import { loadSyntheticDocuments, sampleCaseId, sampleCaseTitle } from "../src/lib/appeal-seed.ts";
 import { chatVersion, saveExchange } from "../src/lib/chat-store.ts";
 
-function memoryStore({ failDelete = false } = {}) {
+function memoryStore({ failDelete = false, failRestore = false } = {}) {
   const state = {
     cases: [
       { id: "a", title: "Maria", currentPolicyId: "policy", latestRunId: "new", chatVersion: 3 },
@@ -37,6 +39,23 @@ function memoryStore({ failDelete = false } = {}) {
       async findMany() { return state.cases.map(({ id }) => ({ id })); },
       async findUniqueOrThrow({ where }) { return state.cases.find((item) => item.id === where.id); },
       async updateMany({ data }) { trace.push("mutate"); update(state.cases, data); },
+    },
+    document: {
+      async createMany({ data, skipDuplicates }) {
+        for (const document of data) {
+          if (state.documents.some(({ id }) => id === document.id)) {
+            assert.equal(skipDuplicates, true);
+            continue;
+          }
+          state.documents.push({ active: true, ...document });
+        }
+      },
+      async updateMany({ where, data }) {
+        update(state.documents.filter(({ id, caseId, active }) =>
+          caseId === where.caseId && active === where.active && where.id.in.includes(id)
+        ), data);
+        if (failRestore) throw new Error("Restore failed");
+      },
     },
     draft: {
       async updateMany({ data }) { update(state.drafts, data); },
@@ -95,6 +114,23 @@ function memoryStore({ failDelete = false } = {}) {
 
 const exchange = { content: "Question", answer: "Answer", requestId: "request", responseItems: [] };
 
+async function samplePacketStore(options) {
+  const store = memoryStore(options);
+  const packet = (await loadSyntheticDocuments()).map((document) => ({
+    ...document, active: true, caseId: sampleCaseId,
+    contentHash: createHash("sha256").update(document.content).digest("hex"),
+  }));
+  store.state.cases.push({ id: sampleCaseId, title: sampleCaseTitle, currentPolicyId: null, latestRunId: null, chatVersion: 0 });
+  store.state.documents.push(
+    ...packet.filter(({ name }) => name !== "policy.md").map((document) => ({
+      ...document, active: document.name !== "denial.json", createdAt: "original",
+    })),
+    { id: "replacement", caseId: sampleCaseId, name: "denial.json", active: true, replacesId: "synthetic-denial-json" },
+    { id: "removed-upload", caseId: sampleCaseId, name: "policy.md", active: false },
+  );
+  return { ...store, packet };
+}
+
 test("reseeding clears both analyses and all chats while preserving case source packets", async () => {
   const { db, state, trace } = memoryStore();
   const before = structuredClone(state);
@@ -125,6 +161,29 @@ test("repeated resets leave empty cases and invalidate each intervening generati
   assert.equal(state.drafts.find((item) => item.caseId === "b").revision, 6);
   assert.ok(state.drafts.every((item) => item.body === "" && item.runId === null));
   assert.equal(await saveExchange(db, version, { ...exchange, caseId: "b" }), false);
+});
+
+test("reseeding restores the tracked sample files and preserves uploads on repeated resets", async () => {
+  const { db, state, packet } = await samplePacketStore();
+  assert.equal(packet.length, 6);
+  const fixtureIds = new Set(packet.map(({ id }) => id));
+  const otherDocuments = structuredClone(state.documents.filter(({ id }) => !fixtureIds.has(id)));
+  const expected = [...otherDocuments, ...packet.map((document) =>
+    document.name === "policy.md" ? document : { ...document, createdAt: "original" }
+  )];
+  const byId = (left, right) => left.id.localeCompare(right.id);
+
+  await reseedCases(db);
+  assert.deepEqual([...state.documents].sort(byId), expected.sort(byId));
+  await reseedCases(db);
+  assert.deepEqual([...state.documents].sort(byId), expected);
+});
+
+test("a failed source restoration rolls back the reseed", async () => {
+  const { db, state } = await samplePacketStore({ failRestore: true });
+  const before = structuredClone(state);
+  await assert.rejects(reseedCases(db), /Restore failed/);
+  assert.deepEqual(state, before);
 });
 
 test("a failed reset rolls back letters, history, analyses, and chat generations together", async () => {

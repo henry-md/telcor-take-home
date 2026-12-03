@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { db } from "@/lib/db";
 import { Prisma } from "@/generated/prisma/client";
 import {
@@ -8,7 +8,7 @@ import {
   type ArchiveKind, type ArchivedVersion, type CaseWorkspace, type DocumentInput,
   type SourceDocument, type StoredPolicy, type StoredRun, type WorkingDraft,
 } from "./appeal-types";
-import { loadSyntheticDocuments, sampleCaseId, sampleCaseTitle } from "./appeal-seed";
+import { contentHash, loadSyntheticDocuments, sampleCaseId, sampleCaseTitle } from "./appeal-seed";
 import { AppealValidationError, validateAnalysisResult, validateLetterCitations } from "./appeal-validation";
 import { collectUnusedHistory } from "./appeal-history";
 
@@ -28,10 +28,6 @@ export class AppealStoreError extends Error {
 
 function json(value: unknown): Prisma.InputJsonValue {
   return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
-}
-
-export function contentHash(content: string): string {
-  return createHash("sha256").update(content).digest("hex");
 }
 
 function sameIds(left: readonly string[], right: readonly string[]): boolean {
@@ -148,7 +144,7 @@ export async function ensureSampleCase(): Promise<void> {
   try {
     await db.case.create({ data: {
       id: sampleCaseId, title: sampleCaseTitle, draft: { create: {} },
-      documents: { create: documents.map((document) => ({ ...document, contentHash: contentHash(document.content) })) },
+      documents: { create: documents },
     } });
   } catch (error) {
     if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) throw error;

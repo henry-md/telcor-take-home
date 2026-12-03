@@ -380,7 +380,7 @@ export function CaseWorkspaceView() {
       </div>
       <div className="flex items-center gap-3">
         {changedSources ? <p className="text-xs text-zinc-600">Sources changed since analysis.</p> : null}
-        <button type="button" aria-label="Reseed database" title="Reseed database: clear all analyses and chats"
+        <button type="button" aria-label="Reseed database" title="Restore sample files and clear all analyses and chats"
           className="flex size-9 shrink-0 items-center justify-center rounded-full text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 disabled:cursor-not-allowed disabled:opacity-40"
           disabled={busy !== null || tasks.some((task) => task.state === "running")} onClick={() => void reseed()}>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={`size-5 ${busy === "reseed" ? "motion-safe:animate-spin" : ""}`}>

@@ -1,6 +1,6 @@
 import type { PrismaClient } from "../generated/prisma/client.ts";
+import { restoreSyntheticDocuments, sampleCaseId } from "./appeal-seed.ts";
 
-/** Keep each case's source packet and invalidate work started before the reset. */
 export async function reseedCases(db: PrismaClient): Promise<void> {
   await db.$transaction(async (transaction) => {
     const cases = await transaction.case.findMany({ select: { id: true }, orderBy: { id: "asc" } });
@@ -11,6 +11,8 @@ export async function reseedCases(db: PrismaClient): Promise<void> {
       await transaction.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${record.id}, 0))::text`;
     }
     await transaction.$queryRaw`SELECT id FROM "Case" ORDER BY id FOR UPDATE`;
+
+    if (cases.some(({ id }) => id === sampleCaseId)) await restoreSyntheticDocuments(transaction);
 
     await transaction.case.updateMany({ data: {
       currentPolicyId: null, latestRunId: null, chatVersion: { increment: 1 },
